@@ -1,10 +1,11 @@
 import bcrypt from 'bcryptjs';
 import { q, q1, pool } from './db';
-import { SCHEMA } from './schema';
+import { SCHEMA, MIGRATIONS } from './schema';
 
 export async function runSetup(): Promise<string[]> {
   const log: string[] = [];
   for (const s of SCHEMA) await q(s);
+  for (const s of MIGRATIONS) await q(s);
   log.push(`schema OK (${SCHEMA.length} statements)`);
   const username = process.env.SUPERADMIN_USERNAME || 'admin';
   const password = process.env.SUPERADMIN_PASSWORD;

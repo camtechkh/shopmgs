@@ -2,7 +2,7 @@ import bcrypt from 'bcryptjs';
 import { cookies } from 'next/headers';
 import { COOKIE, signSession } from '@/lib/auth';
 import { q, q1, tx, cq } from '@/lib/db';
-import { bad, route, str, getSettings, HttpError, RANK, Role } from './core';
+import { bad, cleanSlug, route, str, getSettings, HttpError, RANK, Role } from './core';
 
 export const DEFAULT_LISTS: Record<string, string[]> = {
   cat: ['ទំនិញទូទៅ', 'សេវាកម្ម', 'ភេសជ្ជៈ', 'អាហារ', 'គ្រឿងសំអាង', 'ឧបករណ៍'],
@@ -40,8 +40,23 @@ const checkPass = (p: string) => {
   if (p.length < 6) throw bad('ពាក្យសម្ងាត់យ៉ាងតិច ៦ តួ');
 };
 
+route('GET', 'shop/:slug', 'public', async (c) => {
+  const r = await q1<any>(`select a.name, a.slug, a.status, (select value from settings where account_id=a.id and key='shop_logo') as logo from accounts a where lower(a.slug)=lower($1)`, [c.params.slug]);
+  if (!r) throw new HttpError(404, 'រកមិនឃើញហាងនេះទេ');
+  return { name: r.name, slug: r.slug, logo: r.logo || '', suspended: r.status !== 'active' };
+});
+
 route('POST', 'auth/login', 'public', async (c) => {
-  const u = await q1<any>(`select * from users where lower(username)=lower($1)`, [str(c.body.username, 60)]);
+  const slug = str(c.body.slug, 40).toLowerCase();
+  const uname = str(c.body.username, 60);
+  let u: any = null;
+  if (slug) {
+    u = await q1<any>(`select u.* from users u join accounts a on a.id=u.account_id where lower(a.slug)=$1 and lower(u.username)=lower($2)`, [slug, uname]);
+  } else {
+    const rows = await q<any>(`select * from users where lower(username)=lower($1) order by (role='super') desc limit 2`, [uname]);
+    if (rows.length > 1 && rows[0].role !== 'super') throw bad('មានគណនីឈ្មោះនេះច្រើនហាង សូមចូលតាមតំណរបស់ហាងអ្នក');
+    u = rows[0] || null;
+  }
   if (!u || !(await bcrypt.compare(String(c.body.password || ''), u.password_hash))) throw new HttpError(401, 'ឈ្មោះគណនី ឬពាក្យសម្ងាត់មិនត្រឹមត្រូវ');
   if (u.status !== 'active') throw new HttpError(403, 'គណនីត្រូវបានផ្អាក');
   if (u.account_id) {
@@ -64,10 +79,11 @@ route('POST', 'auth/register', 'public', async (c) => {
   const password = String(c.body.password || '');
   if (!shop || !name) throw bad('សូមបញ្ចូលឈ្មោះហាង និងឈ្មោះរបស់អ្នក');
   checkUsername(username); checkPass(password);
-  if (await q1(`select 1 from users where lower(username)=lower($1)`, [username])) throw bad('ឈ្មោះគណនីនេះមានរួចហើយ');
+  const slug = cleanSlug(c.body.slug);
+  if (await q1(`select 1 from accounts where lower(slug)=$1`, [slug])) throw bad('តំណនេះមានអ្នកប្រើរួចហើយ សូមជ្រើសឈ្មោះផ្សេង');
   const hash = await bcrypt.hash(password, 10);
   const uid = await tx(async (cl) => {
-    const [a] = await cq(cl, `insert into accounts(name) values($1) returning id`, [shop]);
+    const [a] = await cq(cl, `insert into accounts(name,slug) values($1,$2) returning id`, [shop, slug]);
     const [u] = await cq(cl, `insert into users(account_id,name,username,phone,password_hash,role) values($1,$2,$3,$4,$5,'owner') returning id`,
       [a.id, name, username, str(c.body.phone, 30), hash]);
     await seedAccount(cl, a.id, shop);
@@ -75,7 +91,7 @@ route('POST', 'auth/register', 'public', async (c) => {
   });
   await q(`update users set last_login=now(), login_count=1 where id=$1`, [uid]);
   await setCookie(uid);
-  return { ok: true };
+  return { ok: true, slug };
 });
 
 route('POST', 'auth/password', 'viewer', async (c) => {
@@ -106,7 +122,7 @@ route('GET', 'me', 'public', async (c) => {
 
 route('GET', 'bootstrap', 'viewer', async (c) => {
   const [account, branches, settings, lists] = await Promise.all([
-    q1<any>(`select id,name,status from accounts where id=$1`, [c.aid]),
+    q1<any>(`select id,name,status,slug from accounts where id=$1`, [c.aid]),
     q<any>(`select id,code,name,address,phone,is_main,status from branches where account_id=$1 and status='active' order by is_main desc,id`, [c.aid]),
     getSettings(c.aid),
     q<any>(`select type,value from lists where account_id=$1 order by type,sort,id`, [c.aid]),
@@ -210,7 +226,7 @@ route('POST', 'users', 'manager', async (c) => {
   checkUsername(username); checkPass(String(b.password || ''));
   checkRoleAllowed(c, role, branchIds);
   if (role !== 'owner' && !branchIds.length) throw bad('សូមជ្រើសយ៉ាងតិចមួយសាខា');
-  if (await q1(`select 1 from users where lower(username)=lower($1)`, [username])) throw bad('ឈ្មោះគណនីនេះមានរួចហើយ');
+  if (await q1(`select 1 from users where account_id=$2 and lower(username)=lower($1)`, [username, c.aid])) throw bad('ឈ្មោះគណនីនេះមានរួចហើយក្នុងហាងរបស់អ្នក');
   const hash = await bcrypt.hash(String(b.password), 10);
   return tx(async (cl) => {
     const [u] = await cq(cl, `insert into users(account_id,name,username,phone,password_hash,role,created_by) values($1,$2,$3,$4,$5,$6,$7) returning id`,
@@ -241,4 +257,11 @@ route('DELETE', 'users/:id', 'owner', async (c) => {
   if (id === c.uid) throw bad('មិនអាចលុបគណនីខ្លួនឯងបានទេ');
   await q(`delete from users where id=$1 and account_id=$2`, [id, c.aid]);
   return { ok: true };
+});
+
+route('PUT', 'account/slug', 'owner', async (c) => {
+  const slug = cleanSlug(c.body.slug);
+  if (await q1(`select 1 from accounts where lower(slug)=$1 and id<>$2`, [slug, c.aid])) throw bad('តំណនេះមានអ្នកប្រើរួចហើយ');
+  await q(`update accounts set slug=$2 where id=$1`, [c.aid, slug]);
+  return { ok: true, slug };
 });

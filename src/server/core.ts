@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { COOKIE, readSession } from '@/lib/auth';
 import { q, q1 } from '@/lib/db';
+import { MIGRATIONS } from '@/lib/schema';
 
 export type Role = 'super' | 'owner' | 'manager' | 'seller' | 'viewer';
 export const RANK: Record<Role, number> = { viewer: 1, seller: 2, manager: 3, owner: 4, super: 5 };
@@ -51,8 +52,21 @@ export async function loadUser(uid: number) {
   );
 }
 
+let ensured: Promise<void> | null = null;
+export function ensureSchema() {
+  return (ensured ||= (async () => { for (const m of MIGRATIONS) await q(m); })().catch((e) => { ensured = null; throw e; }));
+}
+const RESERVED = ['admin', 'api', 'login', 'register', 's', 'www', 'app', 'demo-admin'];
+export function cleanSlug(v: any): string {
+  const s = String(v ?? '').trim().toLowerCase();
+  if (!/^[a-z0-9][a-z0-9-]{2,29}$/.test(s)) throw new HttpError(400, 'តំណហាង (slug) ត្រូវមាន ៣-៣០ តួ: អក្សរឡាតាំងតូច លេខ និង - ប៉ុណ្ណោះ');
+  if (RESERVED.includes(s)) throw new HttpError(400, 'តំណនេះត្រូវបានរក្សាទុក សូមជ្រើសឈ្មោះផ្សេង');
+  return s;
+}
+
 export async function dispatch(req: Request, parts: string[]) {
   try {
+    await ensureSchema();
     const method = req.method.toUpperCase();
     let found: { r: Route; params: Record<string, string> } | null = null;
     for (const r of routes) {

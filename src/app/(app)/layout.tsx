@@ -39,7 +39,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   const [open, setOpen] = useState(false);
   const cur = NAV.flatMap((g) => g.items).find((i) => path.startsWith(i.href));
-  const logout = async () => { await api('auth/logout', { body: {} }); location.href = '/login'; };
+  const logout = async () => { await api('auth/logout', { body: {} }); location.href = a.account.slug ? '/s/' + a.account.slug : '/login'; };
   return (
     <div className="shell">
       {open && <div className="scrim" onClick={() => setOpen(false)} />}

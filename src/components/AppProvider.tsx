@@ -6,7 +6,7 @@ import { ToastProvider } from './ui';
 export type Branch = { id: number; code: string; name: string; address: string; phone: string; is_main: boolean };
 export type Boot = {
   user: { id: number; name: string; username: string; role: string };
-  account: { id: number; name: string };
+  account: { id: number; name: string; slug?: string };
   branches: Branch[]; settings: Record<string, string>; lists: Record<string, string[]>; pending: number;
 };
 type Ctx = Boot & {

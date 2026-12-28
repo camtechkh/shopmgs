@@ -21,7 +21,7 @@ function Admin() {
   const load = useCallback(async () => { try { setD(await api('admin/overview')); setUsers(await api('admin/users')); } catch (x: any) { if (x.status === 403) location.href = '/dashboard'; } }, []);
   useEffect(() => { load(); }, [load]);
   const acols: Col<any>[] = [
-    { key: 'id', label: 'ID', fmt: '#,##0' }, { key: 'name', label: 'ឈ្មោះហាង', render: (r) => <span>{r.name} {r.is_demo && <span className="tag info">គម្រូ</span>}</span>, val: (r) => r.name }, { key: 'owner', label: 'ម្ចាស់' },
+    { key: 'id', label: 'ID', fmt: '#,##0' }, { key: 'name', label: 'ឈ្មោះហាង', render: (r) => <span>{r.name} {r.is_demo && <span className="tag info">គម្រូ</span>}</span>, val: (r) => r.name }, { key: 'slug', label: 'តំណ', render: (r) => <a href={'/s/' + r.slug} target="_blank">/s/{r.slug}</a> }, { key: 'owner', label: 'ម្ចាស់' },
     { key: 'users', label: 'អ្នកប្រើ', total: true, fmt: '#,##0' }, { key: 'branches', label: 'សាខា', total: true, fmt: '#,##0' }, { key: 'invoices', label: 'វិក្កយបត្រ', total: true, fmt: '#,##0' }, { key: 'sales', label: 'ការលក់ ($)', total: true },
     { key: 'last_login', label: 'ប្រើចុងក្រោយ', val: (r) => dt(r.last_login) }, { key: 'created_at', label: 'បង្កើត', val: (r) => fdate(String(r.created_at).slice(0, 10)) },
     { key: 'status', label: 'ស្ថានភាព', val: (r) => (r.status === 'active' ? 'សកម្ម' : 'ផ្អាក'), render: (r) => <Tag s={r.status}>{r.status === 'active' ? 'សកម្ម' : 'ផ្អាក'}</Tag> },

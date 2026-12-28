@@ -8,7 +8,6 @@ export const SCHEMA: string[] = [
     note text not null default '',
     created_at timestamptz not null default now()
   )`,
-  `alter table accounts add column if not exists is_demo boolean not null default false`,
   `create table if not exists users(
     id serial primary key,
     account_id int references accounts(id) on delete cascade,
@@ -23,7 +22,6 @@ export const SCHEMA: string[] = [
     created_by int,
     created_at timestamptz not null default now()
   )`,
-  `create unique index if not exists users_username_lower on users(lower(username))`,
   `create index if not exists users_account on users(account_id)`,
   `create table if not exists branches(
     id serial primary key,
@@ -202,4 +200,14 @@ export const SCHEMA: string[] = [
     created_at timestamptz not null default now()
   )`,
   `create index if not exists cash_scope on cash_entries(account_id, branch_id, date)`,
+];
+
+// Applied after SCHEMA (and lazily on first request) – safe to run repeatedly.
+export const MIGRATIONS: string[] = [
+  `alter table accounts add column if not exists is_demo boolean not null default false`,
+  `alter table accounts add column if not exists slug text`,
+  `update accounts set slug='shop'||id where slug is null`,
+  `create unique index if not exists accounts_slug on accounts(lower(slug))`,
+  `drop index if exists users_username_lower`,
+  `create unique index if not exists users_acc_username on users((coalesce(account_id,0)), lower(username))`,
 ];

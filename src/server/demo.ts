@@ -49,11 +49,11 @@ async function mkUsers(cl: any, aid: number, defs: { name: string; username: str
   return defs.map((d) => byName.get(d.username) as number);
 }
 
-async function buildAccount(cfg: { shop: string; seed: number; owner: [string, string]; extraBranches: string[]; staff: { name: string; username: string; role: string; br: number[] }[]; sales: number }) {
+async function buildAccount(cfg: { slug: string; shop: string; seed: number; owner: [string, string]; extraBranches: string[]; staff: { name: string; username: string; role: string; br: number[] }[]; sales: number }) {
   const rand = rng(cfg.seed);
   const pick = <T,>(a: T[]) => a[Math.floor(rand() * a.length)];
   return tx(async (cl) => {
-    const [a] = await cq(cl, `insert into accounts(name,is_demo,note) values($1,true,'ទិន្នន័យគម្រូ') returning id`, [cfg.shop]);
+    const [a] = await cq(cl, `insert into accounts(name,is_demo,note,slug) values($1,true,'ទិន្នន័យគម្រូ',$2) returning id`, [cfg.shop, cfg.slug]);
     const aid = a.id as number;
     await seedAccount(cl, aid, cfg.shop);
     await cq(cl, `insert into settings(account_id,key,value) values($1,'shop_addr','ផ្លូវលេខ ២៧១ ភ្នំពេញ'),($1,'shop_phone','096 43 88 547') on conflict(account_id,key) do nothing`, [aid]);
@@ -182,12 +182,11 @@ async function buildAccount(cfg: { shop: string; seed: number; owner: [string, s
 }
 
 export async function createDemo(only?: number) {
-  await q(`alter table accounts add column if not exists is_demo boolean not null default false`);
   const out: any[] = [];
   const specs = [
-    { shop: 'ហាងគម្រូ ១ (មួយសាខា)', seed: 11, owner: ['សុខ វិចិត្រ', 'demo1_owner'] as [string, string], extraBranches: [] as string[], sales: 40,
+    { slug: 'demo1', shop: 'ហាងគម្រូ ១ (មួយសាខា)', seed: 11, owner: ['សុខ វិចិត្រ', 'demo1_owner'] as [string, string], extraBranches: [] as string[], sales: 40,
       staff: [{ name: 'ចាន់ ស្រីនុច', username: 'demo1_seller1', role: 'seller', br: [0] }, { name: 'ហេង ដារ៉ា', username: 'demo1_seller2', role: 'seller', br: [0] }] },
-    { shop: 'ហាងគម្រូ ២ (បីសាខា)', seed: 22, owner: ['លី សុវណ្ណ', 'demo2_owner'] as [string, string], extraBranches: ['សាខាសៀមរាប', 'សាខាបាត់ដំបង'], sales: 28,
+    { slug: 'demo2', shop: 'ហាងគម្រូ ២ (បីសាខា)', seed: 22, owner: ['លី សុវណ្ណ', 'demo2_owner'] as [string, string], extraBranches: ['សាខាសៀមរាប', 'សាខាបាត់ដំបង'], sales: 28,
       staff: [
         { name: 'គឹម សុភ័ក្ត្រ', username: 'demo2_mgr_sr', role: 'manager', br: [1] }, { name: 'ឈុន បូរី', username: 'demo2_mgr_btb', role: 'manager', br: [2] },
         { name: 'ម៉ៅ ចន្ធូ', username: 'demo2_seller1', role: 'seller', br: [0] }, { name: 'ពៅ សុធា', username: 'demo2_seller2', role: 'seller', br: [1] },
@@ -197,7 +196,7 @@ export async function createDemo(only?: number) {
   for (let si = 0; si < specs.length; si++) {
     if (only !== undefined && only !== si) continue;
     const s = specs[si];
-    const exists = await q1(`select 1 from users where lower(username)=lower($1)`, [s.owner[1]]);
+    const exists = await q1(`select 1 from accounts where lower(slug)=$1`, [s.slug]);
     if (exists) { out.push({ shop: s.shop, skipped: true }); continue; }
     out.push(await buildAccount(s));
   }

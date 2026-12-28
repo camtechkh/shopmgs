@@ -16,6 +16,8 @@ export default function Settings() {
   const [pw, setPw] = useState({ old: '', next: '' });
   const [resetTxt, setResetTxt] = useState('');
   useEffect(() => { const o: any = {}; LISTS.forEach(([k]) => (o[k] = (app.lists[k] || []).join('\n'))); setLists(o); }, [app.lists]);
+  const [slug, setSlug] = useState(app.account.slug || '');
+  const link = typeof location !== 'undefined' ? `${location.origin}/s/${app.account.slug}` : '';
   const set = (k: string) => (e: any) => { const n = { ...s, [k]: e.target.value }; setS(n); if (['theme_color', 'font_body', 'font_head', 'font_size'].includes(k)) applyTheme(n); };
   const save = async () => { if (await run(async () => { await api('settings', { method: 'PUT', body: s }); await app.reload(); }, 'បានរក្សាទុក')) {} };
   const saveLists = async () => { await run(async () => { for (const [k] of LISTS) await api('lists/' + k, { method: 'PUT', body: { values: lists[k].split('\n') } }); await app.reload(); }, 'បានរក្សាទុកបញ្ជី'); };
@@ -24,6 +26,14 @@ export default function Settings() {
   return (
     <div className="card">
       <div className="tabs">{tabs.map(([k, l]) => <div key={k} className={'tab ' + (tab === k ? 'on' : '')} onClick={() => setTab(k)}>{l}</div>)}</div>
+      {tab === 'shop' && <div className="card" style={{ maxWidth: 760, background: 'var(--pri-l)', marginBottom: 12 }}>
+        <h3>🔗 តំណចូលប្រើរបស់ហាងអ្នក</h3>
+        <div className="row"><input readOnly value={link} style={{ flex: 1 }} onFocus={(e) => e.target.select()} />
+          <button className="btn" onClick={() => { navigator.clipboard?.writeText(link); }}>📋 ចម្លង</button></div>
+        <div className="mut" style={{ margin: '6px 0' }}>ផ្ញើតំណនេះឲ្យបុគ្គលិក — ពួកគេចូលតាមតំណនេះ ហើយឃើញឈ្មោះ/ឡូហ្គោហាងអ្នក។</div>
+        <div className="row"><span className="mut">/s/</span><input style={{ width: 200 }} value={slug} onChange={(e) => setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))} />
+          <button className="btn" disabled={busy || slug === app.account.slug} onClick={async () => { if (await run(() => api('account/slug', { method: 'PUT', body: { slug } }), 'បានប្តូរតំណ — តំណចាស់លែងប្រើបាន')) app.reload(); }}>ប្តូរតំណ</button></div>
+      </div>}
       {tab === 'shop' && <div className="grid g2" style={{ maxWidth: 760 }}>
         <Field label="ឈ្មោះហាង"><input value={s.shop_name || ''} onChange={set('shop_name')} /></Field>
         <Field label="ទូរស័ព្ទ"><input value={s.shop_phone || ''} onChange={set('shop_phone')} /></Field>
