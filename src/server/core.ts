@@ -3,6 +3,7 @@ import { cookies } from 'next/headers';
 import { COOKIE, readSession } from '@/lib/auth';
 import { q, q1 } from '@/lib/db';
 import { MIGRATIONS } from '@/lib/schema';
+import { LABELS, Meta, bg, clientMeta, detailOf, logActivity } from './audit';
 
 export type Role = 'super' | 'owner' | 'manager' | 'seller' | 'viewer';
 export const RANK: Record<Role, number> = { viewer: 1, seller: 2, manager: 3, owner: 4, super: 5 };
@@ -20,6 +21,9 @@ export type Ctx = {
   role: Role;
   user: { id: number; name: string; username: string };
   branchIds: number[]; // allowed branches
+  meta: Meta;
+  shop: string;
+  noLog?: boolean;
   req: Request;
   url: URL;
   body: any;
@@ -45,16 +49,29 @@ function match(pattern: string, parts: string[]): Record<string, string> | null 
   return params;
 }
 
+const UCACHE = new Map<number, { t: number; u: any }>();
+export const clearUserCache = () => UCACHE.clear();
+let VER = 0;
+export const mutVer = () => VER;
 export async function loadUser(uid: number) {
-  return q1<any>(
-    `select u.*, a.status as astatus, a.name as aname from users u left join accounts a on a.id=u.account_id where u.id=$1`,
+  const hit = UCACHE.get(uid);
+  if (hit && Date.now() - hit.t < 8000) return hit.u;
+  const u = await q1<any>(
+    `select u.*, a.status as astatus, a.name as aname,
+       case when u.role='super' then '{}'::int[]
+            when u.role='owner' then array(select id from branches where account_id=u.account_id and status='active')
+            else array(select b.id from user_branches ub join branches b on b.id=ub.branch_id where ub.user_id=u.id and b.status='active') end as bids
+     from users u left join accounts a on a.id=u.account_id where u.id=$1`,
     [uid]
   );
+  if (UCACHE.size > 500) UCACHE.clear();
+  if (u) UCACHE.set(uid, { t: Date.now(), u });
+  return u;
 }
 
 let ensured: Promise<void> | null = null;
 export function ensureSchema() {
-  return (ensured ||= (async () => { for (const m of MIGRATIONS) await q(m); })().catch((e) => { ensured = null; throw e; }));
+  return (ensured ||= q(MIGRATIONS.join(';\n')).then(() => undefined).catch((e) => { ensured = null; throw e; }));
 }
 const RESERVED = ['admin', 'api', 'login', 'register', 's', 'www', 'app', 'demo-admin'];
 export function cleanSlug(v: any): string {
@@ -88,7 +105,7 @@ export async function dispatch(req: Request, parts: string[]) {
       }
     }
     const ctx: Ctx = {
-      uid: 0, aid: 0, role: 'viewer', user: { id: 0, name: '', username: '' }, branchIds: [],
+      uid: 0, aid: 0, role: 'viewer', user: { id: 0, name: '', username: '' }, branchIds: [], meta: clientMeta(req), shop: '',
       req, url, body, params: found.params, qs: (k) => url.searchParams.get(k) || '',
     };
     const min = found.r.min ?? 'viewer';
@@ -102,22 +119,31 @@ export async function dispatch(req: Request, parts: string[]) {
       ctx.aid = u.account_id || 0;
       ctx.role = u.role;
       ctx.user = { id: u.id, name: u.name, username: u.username };
+      ctx.shop = u.aname || '';
+      const m = ctx.meta;
+      if (!u.last_seen || Date.now() - new Date(u.last_seen).getTime() > 120000) {
+        u.last_seen = new Date();
+        bg(() => q(`update users set last_seen=now(), last_ip=$2, last_geo=$3, last_browser=$4, last_os=$5, last_device=$6 where id=$1`, [u.id, m.ip, m.geo, m.browser, m.os, m.device]));
+      }
       if (min === 'super') {
         if (u.role !== 'super') throw new HttpError(403, 'សម្រាប់អ្នកគ្រប់គ្រងប្រព័ន្ធតែប៉ុណ្ណោះ');
       } else {
         if (u.role === 'super') throw new HttpError(403, 'គណនី Super Admin ប្រើបានតែទំព័រ /admin');
         if (RANK[u.role as Role] < RANK[min as Role]) throw new HttpError(403, 'អ្នកមិនមានសិទ្ធិធ្វើសកម្មភាពនេះទេ');
-        const rows =
-          u.role === 'owner'
-            ? await q<{ id: number }>(`select id from branches where account_id=$1 and status='active'`, [u.account_id])
-            : await q<{ id: number }>(
-                `select b.id from user_branches ub join branches b on b.id=ub.branch_id where ub.user_id=$1 and b.status='active'`,
-                [u.id]
-              );
-        ctx.branchIds = rows.map((r) => r.id);
+        ctx.branchIds = (u.bids || []) as number[];
       }
     }
     const data = await found.r.h(ctx);
+    if (method !== 'GET') {
+      UCACHE.clear(); VER++;
+      const key = method + ' ' + found.r.p;
+      if (ctx.uid && !ctx.noLog) {
+        logActivity(ctx.meta, {
+          user_id: ctx.uid, account_id: ctx.aid || null, username: ctx.user.username, user_name: ctx.user.name, role: ctx.role, shop: ctx.shop,
+          action: key, label: LABELS[key] || key, detail: detailOf(ctx.body, ctx.params, data),
+        });
+      }
+    }
     return NextResponse.json(data ?? { ok: true });
   } catch (e: any) {
     if (e instanceof HttpError) return NextResponse.json({ error: e.message }, { status: e.status });

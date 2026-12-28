@@ -2,7 +2,27 @@
 
 export class ApiError extends Error { constructor(public status: number, m: string) { super(m); } }
 
-export async function api<T = any>(path: string, opts: { method?: string; body?: any; qs?: Record<string, any> } = {}): Promise<T> {
+// GET cache (10s) + in-flight de-duplication; any write clears it. Makes page switching instant.
+const GC = new Map<string, { t: number; d: any }>();
+const INFLIGHT = new Map<string, Promise<any>>();
+export function api<T = any>(path: string, opts: { method?: string; body?: any; qs?: Record<string, any>; fresh?: boolean } = {}): Promise<T> {
+  const method = opts.method || (opts.body !== undefined ? 'POST' : 'GET');
+  if (method !== 'GET') {
+    GC.clear(); INFLIGHT.clear();
+    return apiRaw<T>(path, opts).finally(() => GC.clear());
+  }
+  const key = path + '?' + JSON.stringify(opts.qs || {});
+  if (!opts.fresh) {
+    const h = GC.get(key);
+    if (h && Date.now() - h.t < 10000) return Promise.resolve(structuredClone(h.d));
+    const f = INFLIGHT.get(key);
+    if (f) return f.then((d) => structuredClone(d));
+  }
+  const p = apiRaw<T>(path, opts).then((d) => { GC.set(key, { t: Date.now(), d }); return d; }).finally(() => INFLIGHT.delete(key));
+  INFLIGHT.set(key, p);
+  return p.then((d) => structuredClone(d));
+}
+async function apiRaw<T = any>(path: string, opts: { method?: string; body?: any; qs?: Record<string, any> } = {}): Promise<T> {
   let url = '/api/' + path;
   if (opts.qs) {
     const p = new URLSearchParams();

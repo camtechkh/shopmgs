@@ -205,5 +205,6 @@ export async function createDemo(only?: number) {
 export async function deleteDemo() {
   await q(`alter table accounts add column if not exists is_demo boolean not null default false`);
   const r = await q(`delete from accounts where is_demo returning id`);
+  if (r.length) { const ids = r.map((x: any) => x.id); await q(`delete from activity_log where account_id=any($1)`, [ids]); await q(`delete from login_log where account_id=any($1)`, [ids]); }
   return r.length;
 }

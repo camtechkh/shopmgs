@@ -1,5 +1,5 @@
 import { q, q1, tx, cq } from '@/lib/db';
-import { bad, route, str, num, scope, W, HttpError, getSettings, getRate, isDate, today, Ctx, RANK } from './core';
+import { bad, route, str, num, scope, W, HttpError, getSettings, getRate, isDate, today, Ctx, RANK, mutVer } from './core';
 import { OUT_JOIN, OUT_EXPR } from './h_trade';
 
 function range(c: Ctx) {
@@ -187,14 +187,22 @@ route('POST', 'admin/demo/delete', 'super', async () => {
   const { deleteDemo } = await import('./demo');
   return { deleted: await deleteDemo() };
 });
-route('GET', 'admin/overview', 'super', async () => {
-  const [tot, roles, accounts] = await Promise.all([
+const TZ = `'Asia/Phnom_Penh'`;
+let OV: { v: number; t: number; d: any } | null = null;
+route('GET', 'admin/overview', 'super', async (c) => {
+  if (OV && OV.v === mutVer() && Date.now() - OV.t < 30000 && !c.qs('fresh')) return OV.d;
+  const [tot, roles, accounts, series, recent, online] = await Promise.all([
     q1<any>(`select (select count(*) from accounts) accounts, (select count(*) from accounts where status='active') active_accounts,
-      (select count(*) from users where role<>'super') users, (select count(*) from users where role<>'super' and last_login > now() - interval '7 days') active7,
+      (select count(*) from users where role<>'super') users, (select count(*) from users where role<>'super' and status='active') active_users,
+      (select count(*) from users where role<>'super' and last_seen > now() - interval '5 minutes') online,
+      (select count(*) from users where role<>'super' and last_login > now() - interval '7 days') active7,
       (select count(*) from users where role<>'super' and last_login > now() - interval '1 day') active1,
       (select count(*) from branches) branches, (select count(*) from invoices) invoices, (select count(*) from products) products,
       (select coalesce(sum(total),0) from invoices where type='sale' and status='approved') sales_total,
-      (select count(*) from accounts where created_at > now() - interval '30 days') new30`),
+      (select count(*) from accounts where created_at > now() - interval '30 days') new30,
+      (select count(*) from login_log where event='login' and created_at > now() - interval '1 day') logins1,
+      (select count(*) from login_log where event='fail' and created_at > now() - interval '1 day') fails1,
+      (select count(*) from activity_log where created_at > now() - interval '1 day') acts1`),
     q(`select role, count(*) n from users where role<>'super' group by 1 order by 2 desc`),
     q(`select a.id,a.name,a.status,a.plan,a.note,a.created_at,a.is_demo,a.slug,
         (select count(*) from users u where u.account_id=a.id) as users,
@@ -202,14 +210,66 @@ route('GET', 'admin/overview', 'super', async () => {
         (select count(*) from invoices i where i.account_id=a.id) as invoices,
         (select coalesce(sum(total),0) from invoices i where i.account_id=a.id and i.type='sale' and i.status='approved') as sales,
         (select max(last_login) from users u where u.account_id=a.id) as last_login,
-        (select name||' ('||username||')'||case when phone<>'' then ' '||phone else '' end from users u where u.account_id=a.id and u.role='owner' order by id limit 1) as owner
+        (select count(*) from users u where u.account_id=a.id and u.last_seen > now() - interval '5 minutes') as online,
+        (select name||' ('||username||')'||case when phone<>'' then ' '||phone else '' end from users u where u.account_id=a.id and u.role='owner' order by id limit 1) as owner,
+        (select last_ip||case when last_geo<>'' then ' · '||last_geo else '' end from users u where u.account_id=a.id and u.role='owner' order by id limit 1) as owner_ip
        from accounts a order by a.id desc`),
+    q(`with d as (select generate_series((now() at time zone ${TZ})::date - 29, (now() at time zone ${TZ})::date, '1 day')::date as day)
+       select to_char(d.day,'MM-DD') as day,
+        (select count(*) from accounts x where x.created_at >= (d.day::timestamp at time zone ${TZ}) and x.created_at < ((d.day+1)::timestamp at time zone ${TZ})) shops,
+        (select count(*) from users x where x.role<>'super' and x.created_at >= (d.day::timestamp at time zone ${TZ}) and x.created_at < ((d.day+1)::timestamp at time zone ${TZ})) users,
+        (select count(*) from login_log x where x.event='login' and x.created_at >= (d.day::timestamp at time zone ${TZ}) and x.created_at < ((d.day+1)::timestamp at time zone ${TZ})) logins,
+        (select count(*) from login_log x where x.event='fail' and x.created_at >= (d.day::timestamp at time zone ${TZ}) and x.created_at < ((d.day+1)::timestamp at time zone ${TZ})) fails,
+        (select count(*) from activity_log x where x.created_at >= (d.day::timestamp at time zone ${TZ}) and x.created_at < ((d.day+1)::timestamp at time zone ${TZ})) acts
+       from d order by d.day`),
+    q(`select * from activity_log order by id desc limit 12`),
+    q(`select u.id,u.name,u.username,u.role,a.name as shop,u.last_seen,u.last_ip,u.last_geo,u.last_browser,u.last_os,u.last_device
+       from users u left join accounts a on a.id=u.account_id where u.role<>'super' and u.last_seen > now() - interval '5 minutes' order by u.last_seen desc limit 30`),
   ]);
-  return { tot, roles, accounts };
+  const d = { tot, roles, accounts, series, recent, online };
+  OV = { v: mutVer(), t: Date.now(), d };
+  return d;
 });
 route('GET', 'admin/users', 'super', async () =>
-  q(`select u.id,u.name,u.username,u.phone,u.role,u.status,u.last_login,u.login_count,u.created_at,a.name as account, u.account_id
-     from users u left join accounts a on a.id=u.account_id where u.role<>'super' order by u.last_login desc nulls last`));
+  q(`select u.id,u.name,u.username,u.phone,u.role,u.status,u.last_login,u.login_count,u.created_at,a.name as account, u.account_id,
+       u.last_seen,u.last_ip,u.last_geo,u.last_browser,u.last_os,u.last_device,
+       (u.last_seen > now() - interval '5 minutes') as online,
+       (select string_agg(b.name, ', ') from user_branches ub join branches b on b.id=ub.branch_id where ub.user_id=u.id) as branches
+     from users u left join accounts a on a.id=u.account_id where u.role<>'super' order by u.last_seen desc nulls last, u.last_login desc nulls last limit 2000`));
+route('GET', 'admin/branches', 'super', async () =>
+  q(`select b.id,b.code,b.name,b.address,b.phone,b.is_main,b.status,b.created_at,a.name as shop,a.id as account_id,
+       (select count(*) from user_branches ub where ub.branch_id=b.id) + (select count(*) from users o where o.account_id=b.account_id and o.role='owner') as users,
+       (select count(*) from invoices i where i.branch_id=b.id) as invoices,
+       (select coalesce(sum(total),0) from invoices i where i.branch_id=b.id and i.type='sale' and i.status='approved') as sales
+     from branches b join accounts a on a.id=b.account_id order by b.id desc limit 2000`));
+const days = (c: any, def = 7) => Math.min(120, Math.max(1, Number(c.qs('days')) || def));
+route('GET', 'admin/logins', 'super', async (c) => {
+  const w: string[] = [`l.created_at > now() - ($1 || ' days')::interval`]; const p: any[] = [String(days(c))];
+  const ev = c.qs('event'); if (ev) { p.push(ev); w.push(`l.event=$${p.length}`); }
+  const u = c.qs('user'); if (u) { p.push(u); w.push(`l.user_id=$${p.length}`); }
+  const s = c.qs('q'); if (s) { p.push('%' + s.toLowerCase() + '%'); w.push(`(lower(l.username) like $${p.length} or l.ip like $${p.length} or lower(l.browser) like $${p.length})`); }
+  return q(`select l.*, a.name as shop from login_log l left join accounts a on a.id=l.account_id where ${w.join(' and ')} order by l.id desc limit 1000`, p);
+});
+route('GET', 'admin/activity', 'super', async (c) => {
+  const w: string[] = [`l.created_at > now() - ($1 || ' days')::interval`]; const p: any[] = [String(days(c))];
+  const ac = c.qs('account'); if (ac) { p.push(ac); w.push(`l.account_id=$${p.length}`); }
+  const u = c.qs('user'); if (u) { p.push(u); w.push(`l.user_id=$${p.length}`); }
+  const s = c.qs('q'); if (s) { p.push('%' + s.toLowerCase() + '%'); w.push(`(lower(l.username) like $${p.length} or lower(l.label) like $${p.length} or lower(l.shop) like $${p.length} or lower(l.detail) like $${p.length} or l.ip like $${p.length})`); }
+  return q(`select l.* from activity_log l where ${w.join(' and ')} order by l.id desc limit 1000`, p);
+});
+route('GET', 'admin/users/:id/history', 'super', async (c) => {
+  const [logins, acts] = await Promise.all([
+    q(`select * from login_log where user_id=$1 order by id desc limit 30`, [c.params.id]),
+    q(`select * from activity_log where user_id=$1 order by id desc limit 30`, [c.params.id]),
+  ]);
+  return { logins, acts };
+});
+route('PUT', 'admin/users/:id/status', 'super', async (c) => {
+  const st = c.body.status === 'suspended' ? 'suspended' : 'active';
+  const r = await q1<any>(`update users set status=$2 where id=$1 and role<>'super' returning id`, [c.params.id, st]);
+  if (!r) throw new HttpError(404, 'រកមិនឃើញអ្នកប្រើ');
+  return { ok: true };
+});
 route('PUT', 'admin/accounts/:id', 'super', async (c) => {
   const b = c.body;
   await q(`update accounts set status=$2, name=coalesce(nullif($3,''),name), note=$4, plan=coalesce(nullif($5,''),plan) where id=$1`,

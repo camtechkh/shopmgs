@@ -2,6 +2,8 @@ import bcrypt from 'bcryptjs';
 import { cookies } from 'next/headers';
 import { COOKIE, signSession } from '@/lib/auth';
 import { q, q1, tx, cq } from '@/lib/db';
+import { logActivity, logLogin } from './audit';
+import { readSession } from '@/lib/auth';
 import { bad, cleanSlug, route, str, getSettings, HttpError, RANK, Role } from './core';
 
 export const DEFAULT_LISTS: Record<string, string[]> = {
@@ -57,19 +59,28 @@ route('POST', 'auth/login', 'public', async (c) => {
     if (rows.length > 1 && rows[0].role !== 'super') throw bad('មានគណនីឈ្មោះនេះច្រើនហាង សូមចូលតាមតំណរបស់ហាងអ្នក');
     u = rows[0] || null;
   }
-  if (!u || !(await bcrypt.compare(String(c.body.password || ''), u.password_hash))) throw new HttpError(401, 'ឈ្មោះគណនី ឬពាក្យសម្ងាត់មិនត្រឹមត្រូវ');
-  if (u.status !== 'active') throw new HttpError(403, 'គណនីត្រូវបានផ្អាក');
+  const fail = (reason: string, e: HttpError) => { logLogin(c.meta, { user_id: u?.id, account_id: u?.account_id, username: uname, event: 'fail', reason }); return e; };
+  if (!u || !(await bcrypt.compare(String(c.body.password || ''), u.password_hash))) throw fail(u ? 'ពាក្យសម្ងាត់ខុស' : 'មិនមានគណនី', new HttpError(401, 'ឈ្មោះគណនី ឬពាក្យសម្ងាត់មិនត្រឹមត្រូវ'));
+  if (u.status !== 'active') throw fail('គណនីត្រូវបានផ្អាក', new HttpError(403, 'គណនីត្រូវបានផ្អាក'));
   if (u.account_id) {
     const a = await q1<any>(`select status from accounts where id=$1`, [u.account_id]);
-    if (a?.status !== 'active') throw new HttpError(403, 'ហាងនេះត្រូវបានផ្អាក សូមទាក់ទងអ្នកគ្រប់គ្រងប្រព័ន្ធ');
+    if (a?.status !== 'active') throw fail('ហាងត្រូវបានផ្អាក', new HttpError(403, 'ហាងនេះត្រូវបានផ្អាក សូមទាក់ទងអ្នកគ្រប់គ្រងប្រព័ន្ធ'));
   }
-  await q(`update users set last_login=now(), login_count=login_count+1 where id=$1`, [u.id]);
+  const m = c.meta;
+  await q(`update users set last_login=now(), login_count=login_count+1, last_seen=now(), last_ip=$2, last_geo=$3, last_browser=$4, last_os=$5, last_device=$6 where id=$1`, [u.id, m.ip, m.geo, m.browser, m.os, m.device]);
+  logLogin(m, { user_id: u.id, account_id: u.account_id, username: u.username, event: 'login' });
   await setCookie(u.id);
   return { ok: true, role: u.role };
 });
 
-route('POST', 'auth/logout', 'public', async () => {
-  (await cookies()).delete(COOKIE);
+route('POST', 'auth/logout', 'public', async (c) => {
+  const ck = await cookies();
+  const uid = await readSession(ck.get(COOKIE)?.value);
+  if (uid && c.body?.silent !== true) {
+    const lu = await q1<any>(`select username, account_id from users where id=$1`, [uid]);
+    if (lu) logLogin(c.meta, { user_id: uid, account_id: lu.account_id, username: lu.username, event: 'logout' });
+  }
+  ck.delete(COOKIE);
   return { ok: true };
 });
 
@@ -89,7 +100,11 @@ route('POST', 'auth/register', 'public', async (c) => {
     await seedAccount(cl, a.id, shop);
     return u.id as number;
   });
-  await q(`update users set last_login=now(), login_count=1 where id=$1`, [uid]);
+  const m = c.meta;
+  await q(`update users set last_login=now(), login_count=1, last_seen=now(), last_ip=$2, last_geo=$3, last_browser=$4, last_os=$5, last_device=$6 where id=$1`, [uid, m.ip, m.geo, m.browser, m.os, m.device]);
+  const acc = await q1<any>(`select account_id from users where id=$1`, [uid]);
+  logActivity(m, { user_id: uid, account_id: acc?.account_id, username, user_name: name, role: 'owner', shop, action: 'POST auth/register', label: 'ចុះឈ្មោះបង្កើតហាងថ្មី', detail: `slug=${slug}` });
+  logLogin(m, { user_id: uid, account_id: acc?.account_id, username, event: 'register' });
   await setCookie(uid);
   return { ok: true, slug };
 });
