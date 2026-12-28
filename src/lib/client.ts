@@ -19,7 +19,14 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   let data: any = null;
   try { data = await r.json(); } catch {}
   if (!r.ok) {
-    if (r.status === 401 && typeof window !== 'undefined' && !location.pathname.startsWith('/login')) location.href = '/login';
+    if (r.status === 401 && typeof window !== 'undefined' && !path.startsWith('auth/') && !/^\/(login|register|s\/)/.test(location.pathname)) {
+      // session cookie is stale (user deleted/suspended): clear it first, otherwise middleware bounces /login back to the app
+      let back = '/login';
+      try { const sl = localStorage.getItem('shop_slug'); if (sl) back = '/s/' + sl; } catch {}
+      try { await fetch('/api/auth/logout', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }); } catch {}
+      location.href = back;
+      return new Promise<T>(() => {});
+    }
     throw new ApiError(r.status, data?.error || 'កំហុស ' + r.status);
   }
   return data as T;

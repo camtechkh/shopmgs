@@ -26,6 +26,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     try {
       const b = await api<Boot>('bootstrap');
       setBoot(b); applyTheme(b.settings);
+      try { const sl = (b as any).account?.slug; if (sl) localStorage.setItem('shop_slug', sl); } catch {}
     } catch (e: any) {
       if (e.status === 403 && /Super/.test(e.message)) { location.href = '/admin'; return; }
       setErr(e.message);
@@ -33,7 +34,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
   useEffect(() => { reload(); try { const s = localStorage.getItem('branch'); if (s) setB(s); } catch {} }, [reload]);
   const setBranch = (b: string) => { setB(b); try { localStorage.setItem('branch', b); } catch {} };
-  if (err) return <div className="auth"><div className="card"><h3>មានបញ្ហា</h3><p className="err">{err}</p><a className="btn" href="/login">ចូលម្តងទៀត</a></div></div>;
+  if (err) return <div className="auth"><div className="card"><h3>មានបញ្ហា</h3><p className="err">{err}</p><button className="btn" onClick={async () => { try { await fetch('/api/auth/logout', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }); } catch {} let u = '/login'; try { const sl = localStorage.getItem('shop_slug'); if (sl) u = '/s/' + sl; } catch {} location.href = u; }}>ចូលម្តងទៀត</button></div></div>;
   if (!boot) return <div className="auth"><div className="mut">កំពុងផ្ទុក...</div></div>;
   const valid = branch !== 'all' && boot.branches.some((b) => String(b.id) === branch) ? branch : 'all';
   const role = boot.user.role;
