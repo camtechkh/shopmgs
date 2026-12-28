@@ -1,0 +1,58 @@
+'use client';
+import { useCallback, useEffect, useState } from 'react';
+import { useApp } from '@/components/AppProvider';
+import { Col, DataTable } from '@/components/DataTable';
+import { Field, Modal, Tag, confirmKh, useAction } from '@/components/ui';
+import { api, fdate, ROLE_KH } from '@/lib/client';
+
+export default function Team() {
+  const app = useApp();
+  const { run, busy } = useAction();
+  const [users, setUsers] = useState<any[]>([]);
+  const [branches, setBranches] = useState<any[]>([]);
+  const [u, setU] = useState<any>(null);
+  const [b, setB] = useState<any>(null);
+  const load = useCallback(async () => { try { const [x, y] = await Promise.all([api<any[]>('users'), api<any[]>('branches')]); setUsers(x); setBranches(y); } catch {} }, []);
+  useEffect(() => { load(); }, [load]);
+  const bn = (id: number) => branches.find((x) => x.id === id)?.name || id;
+  const roles = app.isOwner ? ['owner', 'manager', 'seller', 'viewer'] : ['seller', 'viewer'];
+  const saveU = async () => {
+    const body = { ...u, branch_ids: u.role === 'owner' ? branches.map((x) => x.id) : u.branch_ids };
+    if (await run(() => api(u.id ? 'users/' + u.id : 'users', { method: u.id ? 'PUT' : 'POST', body }), 'បានរក្សាទុក')) { setU(null); load(); app.reload(); }
+  };
+  const saveB = async () => { if (await run(() => api(b.id ? 'branches/' + b.id : 'branches', { method: b.id ? 'PUT' : 'POST', body: b }), 'បានរក្សាទុក')) { setB(null); load(); app.reload(); } };
+  const ucols: Col<any>[] = [
+    { key: 'name', label: 'ឈ្មោះ' }, { key: 'username', label: 'គណនី' }, { key: 'phone', label: 'ទូរស័ព្ទ' },
+    { key: 'role', label: 'តួនាទី', val: (r) => ROLE_KH[r.role] },
+    { key: 'branch_ids', label: 'សាខា', val: (r) => (r.role === 'owner' ? 'ទាំងអស់' : (r.branch_ids as number[]).map(bn).join(', ')) },
+    { key: 'last_login', label: 'ចូលចុងក្រោយ', val: (r) => (r.last_login ? String(r.last_login).slice(0, 16).replace('T', ' ') : '-') },
+    { key: 'status', label: 'ស្ថានភាព', val: (r) => (r.status === 'active' ? 'សកម្ម' : 'ផ្អាក'), render: (r) => <Tag s={r.status}>{r.status === 'active' ? 'សកម្ម' : 'ផ្អាក'}</Tag> },
+  ];
+  const bcols: Col<any>[] = [{ key: 'code', label: 'កូដ' }, { key: 'name', label: 'ឈ្មោះសាខា', render: (r) => <span>{r.name} {r.is_main && <Tag s="active">មេ</Tag>}</span>, val: (r) => r.name }, { key: 'address', label: 'អាសយដ្ឋាន' }, { key: 'phone', label: 'ទូរស័ព្ទ' }, { key: 'status', label: 'ស្ថានភាព', val: (r) => (r.status === 'active' ? 'សកម្ម' : 'ផ្អាក') }];
+  return (
+    <div className="grid">
+      {app.isOwner && <div className="card"><h3>🏢 សាខា</h3>
+        <DataTable title="សាខា" cols={bcols} rows={branches} rowKey={(r) => r.id} noSearch toolbar={<button className="btn pri" onClick={() => setB({ name: '', code: '', address: '', phone: '', status: 'active' })}>＋ សាខាថ្មី</button>}
+          actions={(r) => <><button className="btn sm" onClick={() => setB(r)}>កែ</button>{!r.is_main && <> <button className="btn sm danger" onClick={async () => { if (confirmKh(`លុបសាខា ${r.name}?`)) { await run(() => api('branches/' + r.id, { method: 'DELETE' }), 'បានលុប'); load(); app.reload(); } }}>លុប</button></>}</>} /></div>}
+      <div className="card"><h3>👥 បុគ្គលិក / អ្នកប្រើប្រាស់</h3>
+        <DataTable title="បុគ្គលិក" cols={ucols} rows={users} rowKey={(r) => r.id} toolbar={<button className="btn pri" onClick={() => setU({ name: '', username: '', password: '', phone: '', role: 'seller', branch_ids: app.branch !== 'all' ? [Number(app.branch)] : [], status: 'active' })}>＋ អ្នកប្រើថ្មី</button>}
+          actions={(r) => (r.id === app.user.id || (!app.isOwner && ['owner', 'manager'].includes(r.role))) ? <span className="mut">-</span> : <><button className="btn sm" onClick={() => setU({ ...r, password: '' })}>កែ</button>{app.isOwner && <> <button className="btn sm danger" onClick={async () => { if (confirmKh(`លុប ${r.name}?`)) { await run(() => api('users/' + r.id, { method: 'DELETE' }), 'បានលុប'); load(); } }}>លុប</button></>}</>} />
+        <div className="mut" style={{ marginTop: 8, fontSize: 12.5 }}>
+          <b>ម្ចាស់ហាង</b>: ធ្វើបានគ្រប់យ៉ាង · <b>ម្ចាស់សាខា</b>: អនុម័ត, ទិញចូល, ស្ដុក, របាយការណ៍ក្នុងសាខារបស់ខ្លួន · <b>អ្នកលក់</b>: លក់ (រង់ចាំអនុម័ត), មើលអតិថិជន/ជំពាក់របស់ខ្លួន · <b>អ្នកមើល</b>: មើលបានតែប៉ុណ្ណោះ</div></div>
+      {u && <Modal title={u.id ? 'កែអ្នកប្រើ' : 'អ្នកប្រើថ្មី'} onClose={() => setU(null)} foot={<><button className="btn" onClick={() => setU(null)}>បោះបង់</button><button className="btn pri" disabled={busy} onClick={saveU}>រក្សាទុក</button></>}>
+        <div className="grid g2">
+          <Field label="ឈ្មោះ" req><input value={u.name} onChange={(e) => setU({ ...u, name: e.target.value })} /></Field>
+          <Field label="ទូរស័ព្ទ"><input value={u.phone} onChange={(e) => setU({ ...u, phone: e.target.value })} /></Field>
+          <Field label="ឈ្មោះគណនី (ចូលប្រើ)" req><input value={u.username} disabled={!!u.id} onChange={(e) => setU({ ...u, username: e.target.value })} /></Field>
+          <Field label={u.id ? 'ពាក្យសម្ងាត់ថ្មី (ទុកទទេបើមិនប្តូរ)' : 'ពាក្យសម្ងាត់'} req={!u.id}><input type="text" value={u.password} onChange={(e) => setU({ ...u, password: e.target.value })} /></Field>
+          <Field label="តួនាទី"><select value={u.role} onChange={(e) => setU({ ...u, role: e.target.value })}>{roles.map((r) => <option key={r} value={r}>{ROLE_KH[r]}</option>)}</select></Field>
+          {u.id && <Field label="ស្ថានភាព"><select value={u.status} onChange={(e) => setU({ ...u, status: e.target.value })}><option value="active">សកម្ម</option><option value="inactive">ផ្អាក</option></select></Field>}
+          {u.role !== 'owner' && <Field label="សាខាដែលអាចចូលប្រើ" span={2}><div className="row">{branches.filter((x) => x.status === 'active' && (app.isOwner || app.branches.some((y) => y.id === x.id))).map((x) => <label key={x.id} className="row" style={{ gap: 4 }}><input type="checkbox" checked={u.branch_ids.includes(x.id)} onChange={(e) => setU({ ...u, branch_ids: e.target.checked ? [...u.branch_ids, x.id] : u.branch_ids.filter((i: number) => i !== x.id) })} />{x.name}</label>)}</div></Field>}
+        </div></Modal>}
+      {b && <Modal title={b.id ? 'កែសាខា' : 'សាខាថ្មី'} onClose={() => setB(null)} foot={<><button className="btn" onClick={() => setB(null)}>បោះបង់</button><button className="btn pri" disabled={busy} onClick={saveB}>រក្សាទុក</button></>}>
+        <div className="grid g2"><Field label="ឈ្មោះសាខា" req><input value={b.name} onChange={(e) => setB({ ...b, name: e.target.value })} /></Field><Field label="កូដ"><input value={b.code} onChange={(e) => setB({ ...b, code: e.target.value })} /></Field>
+          <Field label="អាសយដ្ឋាន" span={2}><input value={b.address} onChange={(e) => setB({ ...b, address: e.target.value })} /></Field><Field label="ទូរស័ព្ទ"><input value={b.phone} onChange={(e) => setB({ ...b, phone: e.target.value })} /></Field>
+          {b.id && <Field label="ស្ថានភាព"><select value={b.status} onChange={(e) => setB({ ...b, status: e.target.value })}><option value="active">សកម្ម</option><option value="inactive">ផ្អាក</option></select></Field>}</div></Modal>}
+    </div>
+  );
+}

@@ -1,0 +1,36 @@
+{
+  "name": "shop-system",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "db:migrate": "tsx scripts/migrate.ts"
+  },
+  "dependencies": {
+    "@fontsource/battambang": "^6.0.0",
+    "@fontsource/hanuman": "^6.0.0",
+    "@fontsource/kantumruy-pro": "^6.0.0",
+    "@fontsource/koulen": "^6.0.0",
+    "@fontsource/moul": "^6.0.0",
+    "@fontsource/noto-sans-khmer": "^6.0.0",
+    "@fontsource/siemreap": "^6.0.0",
+    "bcryptjs": "^3.0.3",
+    "html-to-image": "^2.3.61",
+    "jose": "^6.1.0",
+    "next": "15.5.31",
+    "pg": "^8.16.3",
+    "react": "19.1.10",
+    "react-dom": "19.1.10",
+    "write-excel-file": "^4.1.24"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/pg": "^8.15.5",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0"
+  }
+}

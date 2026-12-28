@@ -1,0 +1,222 @@
+import { q, q1, tx, cq } from '@/lib/db';
+import { bad, route, str, num, scope, W, HttpError, getSettings, getRate, isDate, today, Ctx, RANK } from './core';
+import { OUT_JOIN, OUT_EXPR } from './h_trade';
+
+function range(c: Ctx) {
+  const t = today();
+  const from = isDate(c.qs('from')) ? c.qs('from') : t.slice(0, 8) + '01';
+  const to = isDate(c.qs('to')) ? c.qs('to') : t;
+  return { from, to };
+}
+const ownerClause = (c: Ctx, w: W, alias = 'i') => { if (c.role === 'seller') w.add(`${alias}.seller_id=?`, c.uid); };
+
+/* ---------- dashboard ---------- */
+route('GET', 'report/summary', 'viewer', async (c) => {
+  const br = scope(c, c.qs('branch'));
+  const { from, to } = range(c);
+  const base = (type: string) => { const w = new W().add('i.account_id=?', c.aid).add('i.branch_id=any(?)', br).add(`i.type=?`, type).add(`i.status='approved'`).add('i.date between ? and ?', from, to); ownerClause(c, w); return w; };
+  const sw = base('sale'), bw = base('buy');
+  const [sale, buy, cogs, byDay, top, debt, cash, pending, low] = await Promise.all([
+    q1<any>(`select count(*) n, coalesce(sum(i.total),0) total, coalesce(sum(i.paid_eq),0) paid from invoices i ${sw.where}`, sw.p),
+    q1<any>(`select count(*) n, coalesce(sum(i.total),0) total from invoices i ${bw.where}`, bw.p),
+    q1<any>(`select coalesce(sum(l.cost*l.baseqty),0) cogs from invoice_lines l join invoices i on i.id=l.invoice_id ${sw.where}`, sw.p),
+    q(`select i.date::text d, sum(i.total) total, count(*) n from invoices i ${sw.where} group by 1 order by 1`, sw.p),
+    q(`select l.name, sum(l.baseqty) qty, sum(l.amount) amount from invoice_lines l join invoices i on i.id=l.invoice_id ${sw.where} group by l.name order by amount desc limit 8`, sw.p),
+    (async () => { const w = new W().add('i.account_id=?', c.aid).add('i.branch_id=any(?)', br).add(`i.status='approved'`); ownerClause(c, w);
+      return q(`select i.type, coalesce(sum(${OUT_EXPR}) filter (where ${OUT_EXPR}>0.005),0) out,
+        coalesce(sum(${OUT_EXPR}) filter (where ${OUT_EXPR}>0.005 and i.due_date<current_date),0) overdue
+        from invoices i ${OUT_JOIN} ${w.where} group by i.type`, w.p); })(),
+    c.role === 'seller' ? Promise.resolve({ inc: 0, exp: 0 }) :
+    q1<any>(`select coalesce(sum(eq) filter (where kind='income'),0) inc, coalesce(sum(eq) filter (where kind='expense'),0) exp from cash_entries where account_id=$1 and branch_id=any($2) and status='approved' and date between $3 and $4`, [c.aid, br, from, to]),
+    (async () => { const w = new W().add('i.account_id=?', c.aid).add('i.branch_id=any(?)', br).add(`i.status='pending'`); ownerClause(c, w);
+      return q1<any>(`select count(*) n, coalesce(sum(total),0) total from invoices i ${w.where}`, w.p); })(),
+    c.role === 'seller' ? Promise.resolve({ n: 0 }) :
+    q1<any>(`select count(*) n from (select p.id from products p left join stock_moves m on m.product_id=p.id and m.branch_id=any($2) where p.account_id=$1 and p.kind='stock' and p.active and p.minstock>0 group by p.id having coalesce(sum(m.qty),0)<=p.minstock) x`, [c.aid, br]),
+  ]);
+  const rec = (debt as any[]).find((d) => d.type === 'sale') || { out: 0, overdue: 0 };
+  const pay = (debt as any[]).find((d) => d.type === 'buy') || { out: 0, overdue: 0 };
+  return { from, to, sale, buy, cogs: cogs.cogs, profit: sale.total - cogs.cogs, byDay, top, receivable: rec, payable: pay, cash, pending, lowStock: low.n };
+});
+
+/* ---------- grouped sales / purchase report ---------- */
+const GROUPS: Record<string, string> = {
+  day: `i.date::text`, month: `to_char(i.date,'YYYY-MM')`, item: `l.code||' - '||l.name`,
+  party: `coalesce(nullif(i.party,''),'(គ្មានឈ្មោះ)')`, branch: `b.name`, seller: `coalesce(nullif(i.seller_name,''),'(មិនស្គាល់)')`,
+  pay: `coalesce(nullif(i.pay_method,''),'(មិនបញ្ជាក់)')`, cat: `coalesce(nullif(p.cat,''),'(គ្មានប្រភេទ)')`,
+};
+route('GET', 'report/group', 'viewer', async (c) => {
+  const br = scope(c, c.qs('branch'));
+  const { from, to } = range(c);
+  const type = c.qs('type') === 'buy' ? 'buy' : 'sale';
+  const g = GROUPS[c.qs('by')] || GROUPS.day;
+  const w = new W().add('i.account_id=?', c.aid).add('i.branch_id=any(?)', br).add('i.type=?', type).add(`i.status='approved'`).add('i.date between ? and ?', from, to);
+  ownerClause(c, w);
+  if (c.qs('seller')) w.add('i.seller_id=?', Number(c.qs('seller')));
+  const rows = await q(`select ${g} as k, count(distinct i.id) n, coalesce(sum(l.baseqty),0) qty, coalesce(sum(l.amount),0) amount, coalesce(sum(l.cost*l.baseqty),0) cost
+    from invoice_lines l join invoices i on i.id=l.invoice_id join branches b on b.id=i.branch_id left join products p on p.id=l.product_id
+    ${w.where} group by 1 order by ${['day', 'month'].includes(c.qs('by')) ? '1' : '4 desc'}`, w.p);
+  return { from, to, rows };
+});
+
+/* ---------- people report: by seller / by branch (admin view) ---------- */
+route('GET', 'report/people', 'manager', async (c) => {
+  const br = scope(c, c.qs('branch'));
+  const { from, to } = range(c);
+  const by = c.qs('by') === 'branch' ? 'branch' : 'seller';
+  const keyExpr = by === 'seller' ? `coalesce(i.seller_id,0)` : `i.branch_id`;
+  const nameExpr = by === 'seller' ? `coalesce(max(nullif(i.seller_name,'')),'(មិនស្គាល់)')` : `max(b.name)`;
+  const p = [c.aid, br, from, to];
+  const rows = await q(`
+    select ${keyExpr} as id, ${nameExpr} as name,
+      count(*) filter (where i.status='approved' and i.date between $3 and $4) as n,
+      coalesce(sum(i.total) filter (where i.status='approved' and i.date between $3 and $4),0) as sales,
+      coalesce(sum(i.paid_eq + coalesce(pp.s,0)) filter (where i.status='approved' and i.date between $3 and $4),0) as collected,
+      coalesce(sum(${OUT_EXPR}) filter (where i.status='approved' and ${OUT_EXPR}>0.005),0) as debt,
+      coalesce(sum(${OUT_EXPR}) filter (where i.status='approved' and ${OUT_EXPR}>0.005 and i.due_date<current_date),0) as overdue,
+      coalesce(sum(${OUT_EXPR}) filter (where i.status='approved' and ${OUT_EXPR}>0.005 and i.due_date>=current_date),0) as not_due,
+      coalesce(sum(${OUT_EXPR}) filter (where i.status='approved' and ${OUT_EXPR}>0.005 and i.due_date is null),0) as no_due,
+      count(distinct nullif(i.party,'')) filter (where i.status='approved' and ${OUT_EXPR}>0.005) as owing_customers,
+      count(*) filter (where i.status='pending') as pending_n,
+      coalesce(sum(i.total) filter (where i.status='pending'),0) as pending_total
+    from invoices i join branches b on b.id=i.branch_id ${OUT_JOIN}
+    where i.account_id=$1 and i.type='sale' and i.branch_id=any($2) and i.status in ('approved','pending')
+    group by 1 order by sales desc`, p);
+  return { from, to, by, rows };
+});
+// items sold by a given seller / branch in range
+route('GET', 'report/people-items', 'manager', async (c) => {
+  const br = scope(c, c.qs('branch'));
+  const { from, to } = range(c);
+  const w = new W().add('i.account_id=?', c.aid).add('i.branch_id=any(?)', br).add(`i.type='sale'`).add(`i.status='approved'`).add('i.date between ? and ?', from, to);
+  if (c.qs('seller')) w.add('coalesce(i.seller_id,0)=?', Number(c.qs('seller')));
+  const rows = await q(`select l.code, l.name, max(l.unit) unit, sum(l.baseqty) qty, sum(l.amount) amount from invoice_lines l join invoices i on i.id=l.invoice_id ${w.where} group by l.code,l.name order by amount desc`, w.p);
+  return { rows };
+});
+
+/* ---------- debts list (receivable / payable, with due-date status) ---------- */
+route('GET', 'report/debts', 'viewer', async (c) => {
+  const br = scope(c, c.qs('branch'));
+  const type = c.qs('type') === 'buy' ? 'buy' : 'sale';
+  const w = new W().add('i.account_id=?', c.aid).add('i.branch_id=any(?)', br).add('i.type=?', type).add(`i.status='approved'`).add(`${OUT_EXPR}>0.005`);
+  ownerClause(c, w);
+  if (c.qs('seller')) w.add('i.seller_id=?', Number(c.qs('seller')));
+  const st = c.qs('status');
+  if (st === 'overdue') w.add('i.due_date<current_date');
+  else if (st === 'due_today') w.add('i.due_date=current_date');
+  else if (st === 'not_due') w.add('i.due_date>current_date');
+  else if (st === 'no_due') w.add('i.due_date is null');
+  const rows = await q(`select i.id,i.inv_no,i.date,i.party,i.phone,i.seller_id,i.seller_name,i.total,i.paid_eq, coalesce(pp.s,0) as paid_later, ${OUT_EXPR} as outstanding,
+      i.due_date, (i.due_date - current_date) as days_left, b.name as branch, i.branch_id,
+      case when i.due_date is null then 'no_due' when i.due_date<current_date then 'overdue' when i.due_date=current_date then 'due_today' else 'not_due' end as dstatus
+    from invoices i join branches b on b.id=i.branch_id ${OUT_JOIN} ${w.where} order by i.due_date nulls last, i.date`, w.p);
+  return { rows };
+});
+
+/* ---------- closing report ---------- */
+route('GET', 'report/closing', 'manager', async (c) => {
+  const br = scope(c, c.qs('branch'));
+  const { from, to } = range(c);
+  const s = await getSettings(c.aid);
+  const rate = num(s.rate, 4100) || 4100;
+  const P = [c.aid, br, from, to];
+  const inv = (t: string) => q1<any>(`select count(*) n, coalesce(sum(total),0) total, coalesce(sum(paid_eq),0) paid_now from invoices where account_id=$1 and branch_id=any($2) and type='${t}' and status='approved' and date between $3 and $4`, P);
+  const [sale, buy, cogs, colls, pays, inc, exp, stock, rec, pay, pend] = await Promise.all([
+    inv('sale'), inv('buy'),
+    q1<any>(`select coalesce(sum(l.cost*l.baseqty),0) v from invoice_lines l join invoices i on i.id=l.invoice_id where i.account_id=$1 and i.branch_id=any($2) and i.type='sale' and i.status='approved' and i.date between $3 and $4`, P),
+    q1<any>(`select coalesce(sum(eq),0) v from payments where account_id=$1 and branch_id=any($2) and type='sale' and status='approved' and date between $3 and $4`, P),
+    q1<any>(`select coalesce(sum(eq),0) v from payments where account_id=$1 and branch_id=any($2) and type='buy' and status='approved' and date between $3 and $4`, P),
+    q(`select etype, sum(eq) v from cash_entries where account_id=$1 and branch_id=any($2) and kind='income' and status='approved' and date between $3 and $4 group by 1 order by 2 desc`, P),
+    q(`select etype, sum(eq) v from cash_entries where account_id=$1 and branch_id=any($2) and kind='expense' and status='approved' and date between $3 and $4 group by 1 order by 2 desc`, P),
+    q1<any>(`select coalesce(sum(m.qty * (case when p.cur='KHR' then p.cost/${rate} else p.cost end)),0) v from stock_moves m join products p on p.id=m.product_id where m.account_id=$1 and m.branch_id=any($2)`, [c.aid, br]),
+    q1<any>(`select coalesce(sum(${OUT_EXPR}),0) v from invoices i ${OUT_JOIN} where i.account_id=$1 and i.branch_id=any($2) and i.type='sale' and i.status='approved' and ${OUT_EXPR}>0.005`, [c.aid, br]),
+    q1<any>(`select coalesce(sum(${OUT_EXPR}),0) v from invoices i ${OUT_JOIN} where i.account_id=$1 and i.branch_id=any($2) and i.type='buy' and i.status='approved' and ${OUT_EXPR}>0.005`, [c.aid, br]),
+    q1<any>(`select count(*) n from invoices where account_id=$1 and branch_id=any($2) and status='pending' and date between $3 and $4`, P),
+  ]);
+  const incTot = inc.reduce((a: number, r: any) => a + Number(r.v), 0), expTot = exp.reduce((a: number, r: any) => a + Number(r.v), 0);
+  const gross = sale.total - cogs.v;
+  const cashIn = sale.paid_now + colls.v + incTot, cashOut = buy.paid_now + pays.v + expTot;
+  return {
+    from, to, rate, closed_until: s.closed_until || '', sale, buy, cogs: cogs.v, gross, income: inc, expense: exp, incTot, expTot,
+    net: gross + incTot - expTot, collections: colls.v, supplierPayments: pays.v, cashIn, cashOut, cashNet: cashIn - cashOut,
+    stockValue: stock.v, receivable: rec.v, payable: pay.v, pendingInvoices: pend.n,
+  };
+});
+route('POST', 'closing/close', 'owner', async (c) => {
+  if (!isDate(c.body.date)) throw bad('សូមជ្រើសកាលបរិច្ឆេទ');
+  const p = await q1<any>(`select count(*) n from invoices where account_id=$1 and status='pending' and date<=$2`, [c.aid, c.body.date]);
+  if (p.n > 0) throw bad(`នៅមាន ${p.n} វិក្កយបត្រកំពុងរង់ចាំអនុម័ត មុនថ្ងៃ ${c.body.date} សូមអនុម័ត ឬបដិសេធសិន`);
+  await q(`insert into settings(account_id,key,value) values($1,'closed_until',$2) on conflict(account_id,key) do update set value=excluded.value`, [c.aid, c.body.date]);
+  return { ok: true };
+});
+route('POST', 'closing/reopen', 'owner', async (c) => {
+  await q(`delete from settings where account_id=$1 and key='closed_until'`, [c.aid]);
+  return { ok: true };
+});
+
+/* ---------- backup / reset ---------- */
+route('GET', 'backup', 'owner', async (c) => {
+  const T = (t: string, extra = '') => q(`select * from ${t} where account_id=$1 ${extra}`, [c.aid]);
+  const data: any = {
+    exported_at: new Date().toISOString(),
+    settings: await T('settings'), lists: await T('lists'), branches: await T('branches'), parties: await T('parties'), products: await T('products'),
+    invoices: await T('invoices'), payments: await T('payments'), cash_entries: await T('cash_entries'), stock_moves: await T('stock_moves'),
+    invoice_lines: await q(`select l.* from invoice_lines l join invoices i on i.id=l.invoice_id where i.account_id=$1`, [c.aid]),
+    users: await q(`select id,name,username,phone,role,status from users where account_id=$1`, [c.aid]),
+  };
+  return data;
+});
+route('POST', 'danger/reset', 'owner', async (c) => {
+  if (c.body.confirm !== 'DELETE') throw bad('សូមវាយ DELETE ដើម្បីបញ្ជាក់');
+  await tx(async (cl) => {
+    await cq(cl, `delete from invoices where account_id=$1`, [c.aid]);
+    await cq(cl, `delete from stock_moves where account_id=$1`, [c.aid]);
+    await cq(cl, `delete from cash_entries where account_id=$1`, [c.aid]);
+    await cq(cl, `delete from counters where account_id=$1`, [c.aid]);
+    await cq(cl, `delete from settings where account_id=$1 and key='closed_until'`, [c.aid]);
+    if (c.body.products) { await cq(cl, `delete from products where account_id=$1`, [c.aid]); await cq(cl, `delete from parties where account_id=$1`, [c.aid]); }
+  });
+  return { ok: true };
+});
+
+/* ---------- platform admin (super) ---------- */
+route('GET', 'admin/overview', 'super', async () => {
+  const [tot, roles, accounts] = await Promise.all([
+    q1<any>(`select (select count(*) from accounts) accounts, (select count(*) from accounts where status='active') active_accounts,
+      (select count(*) from users where role<>'super') users, (select count(*) from users where role<>'super' and last_login > now() - interval '7 days') active7,
+      (select count(*) from users where role<>'super' and last_login > now() - interval '1 day') active1,
+      (select count(*) from branches) branches, (select count(*) from invoices) invoices, (select count(*) from products) products,
+      (select coalesce(sum(total),0) from invoices where type='sale' and status='approved') sales_total,
+      (select count(*) from accounts where created_at > now() - interval '30 days') new30`),
+    q(`select role, count(*) n from users where role<>'super' group by 1 order by 2 desc`),
+    q(`select a.id,a.name,a.status,a.plan,a.note,a.created_at,
+        (select count(*) from users u where u.account_id=a.id) as users,
+        (select count(*) from branches b where b.account_id=a.id) as branches,
+        (select count(*) from invoices i where i.account_id=a.id) as invoices,
+        (select coalesce(sum(total),0) from invoices i where i.account_id=a.id and i.type='sale' and i.status='approved') as sales,
+        (select max(last_login) from users u where u.account_id=a.id) as last_login,
+        (select name||' ('||username||')'||case when phone<>'' then ' '||phone else '' end from users u where u.account_id=a.id and u.role='owner' order by id limit 1) as owner
+       from accounts a order by a.id desc`),
+  ]);
+  return { tot, roles, accounts };
+});
+route('GET', 'admin/users', 'super', async () =>
+  q(`select u.id,u.name,u.username,u.phone,u.role,u.status,u.last_login,u.login_count,u.created_at,a.name as account, u.account_id
+     from users u left join accounts a on a.id=u.account_id where u.role<>'super' order by u.last_login desc nulls last`));
+route('PUT', 'admin/accounts/:id', 'super', async (c) => {
+  const b = c.body;
+  await q(`update accounts set status=$2, name=coalesce(nullif($3,''),name), note=$4, plan=coalesce(nullif($5,''),plan) where id=$1`,
+    [c.params.id, b.status === 'suspended' ? 'suspended' : 'active', str(b.name, 100), str(b.note, 300), str(b.plan, 30)]);
+  return { ok: true };
+});
+route('DELETE', 'admin/accounts/:id', 'super', async (c) => {
+  if (c.body.confirm !== 'DELETE' && c.qs('confirm') !== 'DELETE') throw bad('សូមបញ្ជាក់ការលុប');
+  await q(`delete from accounts where id=$1`, [c.params.id]);
+  return { ok: true };
+});
+route('PUT', 'admin/users/:id/password', 'super', async (c) => {
+  const bcrypt = (await import('bcryptjs')).default;
+  const pw = String(c.body.password || '');
+  if (pw.length < 6) throw bad('ពាក្យសម្ងាត់យ៉ាងតិច ៦ តួ');
+  await q(`update users set password_hash=$2 where id=$1 and role<>'super'`, [c.params.id, await bcrypt.hash(pw, 10)]);
+  return { ok: true };
+});
