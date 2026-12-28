@@ -8,6 +8,7 @@ export const SCHEMA: string[] = [
     note text not null default '',
     created_at timestamptz not null default now()
   )`,
+  `alter table accounts add column if not exists is_demo boolean not null default false`,
   `create table if not exists users(
     id serial primary key,
     account_id int references accounts(id) on delete cascade,

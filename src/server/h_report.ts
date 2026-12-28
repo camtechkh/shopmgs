@@ -179,7 +179,16 @@ route('POST', 'danger/reset', 'owner', async (c) => {
 });
 
 /* ---------- platform admin (super) ---------- */
+route('POST', 'admin/demo/create', 'super', async () => {
+  const { createDemo, DEMO_PASSWORD } = await import('./demo');
+  return { results: await createDemo(), password: DEMO_PASSWORD };
+});
+route('POST', 'admin/demo/delete', 'super', async () => {
+  const { deleteDemo } = await import('./demo');
+  return { deleted: await deleteDemo() };
+});
 route('GET', 'admin/overview', 'super', async () => {
+  await q(`alter table accounts add column if not exists is_demo boolean not null default false`);
   const [tot, roles, accounts] = await Promise.all([
     q1<any>(`select (select count(*) from accounts) accounts, (select count(*) from accounts where status='active') active_accounts,
       (select count(*) from users where role<>'super') users, (select count(*) from users where role<>'super' and last_login > now() - interval '7 days') active7,
@@ -188,7 +197,7 @@ route('GET', 'admin/overview', 'super', async () => {
       (select coalesce(sum(total),0) from invoices where type='sale' and status='approved') sales_total,
       (select count(*) from accounts where created_at > now() - interval '30 days') new30`),
     q(`select role, count(*) n from users where role<>'super' group by 1 order by 2 desc`),
-    q(`select a.id,a.name,a.status,a.plan,a.note,a.created_at,
+    q(`select a.id,a.name,a.status,a.plan,a.note,a.created_at,a.is_demo,
         (select count(*) from users u where u.account_id=a.id) as users,
         (select count(*) from branches b where b.account_id=a.id) as branches,
         (select count(*) from invoices i where i.account_id=a.id) as invoices,

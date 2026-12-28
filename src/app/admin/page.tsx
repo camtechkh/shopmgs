@@ -21,7 +21,7 @@ function Admin() {
   const load = useCallback(async () => { try { setD(await api('admin/overview')); setUsers(await api('admin/users')); } catch (x: any) { if (x.status === 403) location.href = '/dashboard'; } }, []);
   useEffect(() => { load(); }, [load]);
   const acols: Col<any>[] = [
-    { key: 'id', label: 'ID' }, { key: 'name', label: 'ឈ្មោះហាង' }, { key: 'owner', label: 'ម្ចាស់' },
+    { key: 'id', label: 'ID', fmt: '#,##0' }, { key: 'name', label: 'ឈ្មោះហាង', render: (r) => <span>{r.name} {r.is_demo && <span className="tag info">គម្រូ</span>}</span>, val: (r) => r.name }, { key: 'owner', label: 'ម្ចាស់' },
     { key: 'users', label: 'អ្នកប្រើ', total: true, fmt: '#,##0' }, { key: 'branches', label: 'សាខា', total: true, fmt: '#,##0' }, { key: 'invoices', label: 'វិក្កយបត្រ', total: true, fmt: '#,##0' }, { key: 'sales', label: 'ការលក់ ($)', total: true },
     { key: 'last_login', label: 'ប្រើចុងក្រោយ', val: (r) => dt(r.last_login) }, { key: 'created_at', label: 'បង្កើត', val: (r) => fdate(String(r.created_at).slice(0, 10)) },
     { key: 'status', label: 'ស្ថានភាព', val: (r) => (r.status === 'active' ? 'សកម្ម' : 'ផ្អាក'), render: (r) => <Tag s={r.status}>{r.status === 'active' ? 'សកម្ម' : 'ផ្អាក'}</Tag> },
@@ -32,11 +32,19 @@ function Admin() {
     { key: 'status', label: 'ស្ថានភាព', val: (r) => (r.status === 'active' ? 'សកម្ម' : 'ផ្អាក') },
   ];
   const t = d?.tot;
+  const [demoMsg, setDemoMsg] = useState<any>(null);
+  const mkDemo = async () => { const r = await run(() => api<any>('admin/demo/create', { body: {} })); if (r) { setDemoMsg(r); load(); } };
+  const rmDemo = async () => { if (!confirmKh('លុបហាងគម្រូទាំងអស់ (និងអ្នកប្រើ ទំនិញ ការលក់របស់ពួកគេ)? ហាងពិតមិនត្រូវបានប៉ះពាល់ទេ')) return; const r = await run(() => api<any>('admin/demo/delete', { body: {} }), 'បានលុបហាងគម្រូ'); if (r) { setDemoMsg(null); load(); } };
   const logout = async () => { await api('auth/logout', { body: {} }); location.href = '/login'; };
   return (
     <div className="content" style={{ margin: '0 auto' }}>
       <div className="row" style={{ marginBottom: 14 }}><div className="brand" style={{ padding: 0 }}><div className="logo">👑</div><div><b>Super Admin</b><span className="mut" style={{ fontSize: 12 }}>តាមដានអ្នកប្រើប្រាស់ប្រព័ន្ធ</span></div></div><span className="sp" />
+        <button className="btn" disabled={busy} onClick={mkDemo}>🧪 {busy ? 'កំពុងបង្កើត...' : 'បង្កើតហាងគម្រូ'}</button>
+        {d?.accounts.some((a: any) => a.is_demo) && <button className="btn danger" disabled={busy} onClick={rmDemo}>🗑 លុបហាងគម្រូទាំងអស់</button>}
         <button className="btn" onClick={() => setShowMe(true)}>🔑 ប្តូរពាក្យសម្ងាត់</button><button className="btn" onClick={logout}>🚪 ចាកចេញ</button></div>
+      {demoMsg && <div className="card" style={{ marginBottom: 12, background: '#f0fdf4' }}><b>បានបង្កើតហាងគម្រូ</b> — ពាក្យសម្ងាត់ទាំងអស់: <b>{demoMsg.password}</b><br />
+        ម្ចាស់ហាង: <b>demo1_owner</b> (១ សាខា) · <b>demo2_owner</b> (៣ សាខា) · អ្នកលក់: demo1_seller1, demo2_seller1 ... · ម្ចាស់សាខា: demo2_mgr_sr, demo2_mgr_btb · អ្នកមើល: demo2_viewer
+        {demoMsg.results.some((r: any) => r.skipped) && <div className="mut">(ហាងខ្លះមានរួចហើយ ត្រូវបានរំលង)</div>}</div>}
       {!d ? <div className="empty">កំពុងផ្ទុក...</div> : <>
         <div className="grid g4" style={{ marginBottom: 14 }}>
           <Stat l="ហាង (គណនីធំ)" v={t.accounts} s={`សកម្ម ${t.active_accounts} · ថ្មី ៣០ថ្ងៃ ${t.new30}`} />
