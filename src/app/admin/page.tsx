@@ -33,7 +33,7 @@ function Admin() {
   ];
   const t = d?.tot;
   const [demoMsg, setDemoMsg] = useState<any>(null);
-  const mkDemo = async () => { const r = await run(() => api<any>('admin/demo/create', { body: {} })); if (r) { setDemoMsg(r); load(); } };
+  const mkDemo = async () => { const r = await run(async () => { const a = await api<any>('admin/demo/create', { body: { only: 0 } }); const b = await api<any>('admin/demo/create', { body: { only: 1 } }); return { password: a.password, results: [...a.results, ...b.results] }; }); if (r) { setDemoMsg(r); } load(); };
   const rmDemo = async () => { if (!confirmKh('លុបហាងគម្រូទាំងអស់ (និងអ្នកប្រើ ទំនិញ ការលក់របស់ពួកគេ)? ហាងពិតមិនត្រូវបានប៉ះពាល់ទេ')) return; const r = await run(() => api<any>('admin/demo/delete', { body: {} }), 'បានលុបហាងគម្រូ'); if (r) { setDemoMsg(null); load(); } };
   const logout = async () => { await api('auth/logout', { body: {} }); location.href = '/login'; };
   return (

@@ -179,9 +179,9 @@ route('POST', 'danger/reset', 'owner', async (c) => {
 });
 
 /* ---------- platform admin (super) ---------- */
-route('POST', 'admin/demo/create', 'super', async () => {
+route('POST', 'admin/demo/create', 'super', async (c) => {
   const { createDemo, DEMO_PASSWORD } = await import('./demo');
-  return { results: await createDemo(), password: DEMO_PASSWORD };
+  return { results: await createDemo(c.body.only === undefined ? undefined : Number(c.body.only)), password: DEMO_PASSWORD };
 });
 route('POST', 'admin/demo/delete', 'super', async () => {
   const { deleteDemo } = await import('./demo');

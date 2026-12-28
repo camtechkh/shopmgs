@@ -37,11 +37,16 @@ async function bulk(cl: any, table: string, cols: string[], rows: any[][]) {
   await cq(cl, `insert into ${table}(${cols.join(',')}) values ${ph}`, vals);
 }
 
-async function mkUser(cl: any, aid: number, name: string, username: string, role: string, branchIds: number[], phone = '') {
+async function mkUsers(cl: any, aid: number, defs: { name: string; username: string; role: string; br: number[]; phone?: string }[]) {
   const hash = await bcrypt.hash(DEMO_PASSWORD, 8);
-  const [u] = await cq(cl, `insert into users(account_id,name,username,phone,password_hash,role,last_login,login_count) values($1,$2,$3,$4,$5,$6, now() - (random()*interval '5 days'), 1+floor(random()*20)) returning id`, [aid, name, username, phone, hash, role]);
-  for (const b of branchIds) await cq(cl, `insert into user_branches(user_id,branch_id) values($1,$2)`, [u.id, b]);
-  return u.id as number;
+  const vals: any[] = [aid, hash]; const ph: string[] = [];
+  defs.forEach((d) => { vals.push(d.name, d.username, d.phone || '', d.role); const n = vals.length; ph.push(`($1,$${n - 3},$${n - 2},$${n - 1},$2,$${n}, now() - (random()*interval '5 days'), 1+floor(random()*20))`); });
+  const rows = await cq(cl, `insert into users(account_id,name,username,phone,password_hash,role,last_login,login_count) values ${ph.join(',')} returning id,username`, vals);
+  const byName = new Map<string, number>(rows.map((r: any) => [r.username, r.id]));
+  const ub: any[][] = [];
+  defs.forEach((d) => d.br.forEach((b) => ub.push([byName.get(d.username), b])));
+  await bulk(cl, 'user_branches', ['user_id', 'branch_id'], ub);
+  return defs.map((d) => byName.get(d.username) as number);
 }
 
 async function buildAccount(cfg: { shop: string; seed: number; owner: [string, string]; extraBranches: string[]; staff: { name: string; username: string; role: string; br: number[] }[]; sales: number }) {
@@ -52,13 +57,14 @@ async function buildAccount(cfg: { shop: string; seed: number; owner: [string, s
     const aid = a.id as number;
     await seedAccount(cl, aid, cfg.shop);
     await cq(cl, `insert into settings(account_id,key,value) values($1,'shop_addr','ផ្លូវលេខ ២៧១ ភ្នំពេញ'),($1,'shop_phone','096 43 88 547') on conflict(account_id,key) do nothing`, [aid]);
-    for (let i = 0; i < cfg.extraBranches.length; i++) await cq(cl, `insert into branches(account_id,code,name,address) values($1,$2,$3,$4)`, [aid, 'B0' + (i + 2), cfg.extraBranches[i], 'ខេត្ត ' + cfg.extraBranches[i].replace('សាខា', '')]);
+    if (cfg.extraBranches.length) await bulk(cl, 'branches', ['account_id', 'code', 'name', 'address'], cfg.extraBranches.map((n, i) => [aid, 'B0' + (i + 2), n, 'ខេត្ត ' + n.replace('សាខា', '')]));
     const brs = await cq(cl, `select id,name from branches where account_id=$1 order by is_main desc,id`, [aid]);
     const bid = brs.map((b: any) => b.id as number);
-    const owner = await mkUser(cl, aid, cfg.owner[0], cfg.owner[1], 'owner', bid, '012 345 678');
-    const staff: { id: number; role: string; br: number[] }[] = [];
-    for (const s of cfg.staff) { const br = s.br.map((i) => bid[i]); staff.push({ id: await mkUser(cl, aid, s.name, s.username, s.role, br), role: s.role, br }); }
-    const nameOf = new Map<number, string>(); const un = await cq(cl, `select id,name from users where account_id=$1`, [aid]); un.forEach((u: any) => nameOf.set(u.id, u.name));
+    const defs = [{ name: cfg.owner[0], username: cfg.owner[1], role: 'owner', br: bid, phone: '012 345 678' }, ...cfg.staff.map((x) => ({ ...x, br: x.br.map((i) => bid[i]) }))];
+    const uids = await mkUsers(cl, aid, defs);
+    const owner = uids[0];
+    const staff: { id: number; role: string; br: number[] }[] = cfg.staff.map((x, i) => ({ id: uids[i + 1], role: x.role, br: x.br.map((j) => bid[j]) }));
+    const nameOf = new Map<number, string>(defs.map((d, i) => [uids[i], d.name]));
 
     // products & parties
     const prows = PRODUCTS.map((p) => [aid, p.code, p.name, p.cat, p.unit, p.pack, p.packqty, p.cost, p.price, p.wprice, p.kind === 'service' ? 0 : 20, p.kind || 'stock', p.cur || 'USD']);
@@ -71,7 +77,9 @@ async function buildAccount(cfg: { shop: string; seed: number; owner: [string, s
     const stock = new Map<string, number>(); // branch:product
     const key = (b: number, p: number) => b + ':' + p;
     let sNo = 0, bNo = 0;
-    const invRows: any[] = []; // for later bulk
+    const idRows = await cq(cl, `select nextval(pg_get_serial_sequence('invoices','id')) as id from generate_series(1,$1)`, [bid.length * (4 + cfg.sales) + 20]);
+    const idPool: number[] = idRows.map((r: any) => Number(r.id)).reverse();
+    const INV: any[][] = [], LINES: any[][] = [], MOVES: any[][] = [], CASH: any[][] = [], PAYS: any[][] = [];
     const approvers = (b: number) => [owner, ...staff.filter((s) => s.role === 'manager' && s.br.includes(b)).map((s) => s.id)];
 
     type L = { p: any; qty: number; pack?: boolean; disc?: number };
@@ -91,16 +99,15 @@ async function buildAccount(cfg: { shop: string; seed: number; owner: [string, s
       const no = o.type === 'sale' ? 'S-' + String(++sNo).padStart(6, '0') : 'B-' + String(++bNo).padStart(6, '0');
       const owing = total - paid > 0.005;
       const approver = approvers(o.branch)[0];
-      const [inv] = await cq(cl, `insert into invoices(account_id,branch_id,inv_no,type,date,party,phone,seller_id,seller_name,pay_method,ptype,total,paid_usd,paid_khr,paid_eq,rate,due_date,status,created_by,approved_by,approved_at,reject_reason)
-        values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,0,$13,$14,$15,$16,$17,$18,$19,$20) returning id`,
-        [aid, o.branch, no, o.type, o.date, owing || o.party ? o.party : '', o.phone || '', o.seller, nameOf.get(o.seller) || '', o.method || pick(['សាច់ប្រាក់', 'ABA', 'Wing']), rand() < 0.3 ? 'wholesale' : 'retail', total, paid, RATE,
-         owing ? o.due : null, o.status, o.createdBy ?? o.seller, o.status === 'pending' ? null : approver, o.status === 'pending' ? null : o.date + 'T10:00:00Z', o.status === 'rejected' ? 'តម្លៃមិនត្រឹមត្រូវ សូមកែ' : '']);
-      await bulk(cl, 'invoice_lines', ['invoice_id', 'product_id', 'code', 'name', 'unit', 'qty', 'baseqty', 'price', 'disc', 'amount', 'cost', 'cur', 'oprice', 'oamount'],
-        lines.map((x) => [inv.id, x.l.p.id, x.l.p.code, x.l.p.name, x.l.pack ? x.l.p.pack : x.l.p.unit, x.l.qty, x.baseqty, x.l.p.cur === 'KHR' ? r4(x.unitPrice / RATE) : x.unitPrice, x.disc, x.amount, x.cost, x.l.p.cur, x.unitPrice, x.oamount]));
+      const inv = { id: idPool.pop() as number };
+      INV.push([inv.id, aid, o.branch, no, o.type, o.date, owing || o.party ? o.party : '', o.phone || '', o.seller, nameOf.get(o.seller) || '', o.method || pick(['សាច់ប្រាក់', 'ABA', 'Wing']), rand() < 0.3 ? 'wholesale' : 'retail', total, paid, 0, paid, RATE,
+        owing ? o.due : null, o.status, o.createdBy ?? o.seller, o.status === 'pending' ? null : approver, o.status === 'pending' ? null : o.date + 'T10:00:00Z', o.status === 'rejected' ? 'តម្លៃមិនត្រឹមត្រូវ សូមកែ' : '']);
+      lines.forEach((x) => LINES.push([inv.id, x.l.p.id, x.l.p.code, x.l.p.name, x.l.pack ? x.l.p.pack : x.l.p.unit, x.l.qty, x.baseqty, x.l.p.cur === 'KHR' ? r4(x.unitPrice / RATE) : x.unitPrice, x.disc, x.amount, x.cost, x.l.p.cur, x.unitPrice, x.oamount]));
       if (o.status === 'approved') {
-        const mv = lines.filter((x) => x.l.p.kind === 'stock').map((x) => [aid, o.branch, x.l.p.id, o.type === 'sale' ? -x.baseqty : x.baseqty, o.type, inv.id, no, o.date + 'T10:00:00Z', approver]);
-        await bulk(cl, 'stock_moves', ['account_id', 'branch_id', 'product_id', 'qty', 'kind', 'invoice_id', 'ref', 'created_at', 'created_by'], mv);
-        lines.filter((x) => x.l.p.kind === 'stock').forEach((x) => stock.set(key(o.branch, x.l.p.id), (stock.get(key(o.branch, x.l.p.id)) || 0) + (o.type === 'sale' ? -x.baseqty : x.baseqty)));
+        lines.filter((x) => x.l.p.kind === 'stock').forEach((x) => {
+          MOVES.push([aid, o.branch, x.l.p.id, o.type === 'sale' ? -x.baseqty : x.baseqty, o.type, inv.id, no, o.date + 'T10:00:00Z', approver]);
+          stock.set(key(o.branch, x.l.p.id), (stock.get(key(o.branch, x.l.p.id)) || 0) + (o.type === 'sale' ? -x.baseqty : x.baseqty));
+        });
       }
       return { id: inv.id as number, total, paid, due: owing ? o.due : null, date: o.date };
     }
@@ -151,7 +158,7 @@ async function buildAccount(cfg: { shop: string; seed: number; owner: [string, s
       cash.push([aid, b, 'income', dayStr(-15), 'សេវាកម្ម', 'ចំណូលសេវាផ្សេងៗ', 85, 'USD', 85, 'ABA', 'approved', mgr, mgr]);
       cash.push([aid, b, 'income', dayStr(-4), 'ចំណូលផ្សេងៗ', 'លក់កេសទទេ', 30, 'USD', 30, 'សាច់ប្រាក់', 'approved', mgr, mgr]);
       if (sellers[0]) cash.push([aid, b, 'expense', dayStr(0), 'ដឹកជញ្ជូន', 'ថ្លៃសាំងដឹកទំនិញ (រង់ចាំអនុម័ត)', 15, 'USD', 15, 'សាច់ប្រាក់', 'pending', sellers[0], null]);
-      await bulk(cl, 'cash_entries', ['account_id', 'branch_id', 'kind', 'date', 'etype', 'descr', 'amount', 'cur', 'eq', 'method', 'status', 'created_by', 'approved_by'], cash);
+      CASH.push(...cash);
     }
     // payments on debts: pay about half of the debts partially, 2 pending
     let pendingLeft = 2;
@@ -161,16 +168,20 @@ async function buildAccount(cfg: { shop: string; seed: number; owner: [string, s
         const pend = d.type === 'sale' && pendingLeft > 0 && rand() < 0.3 && d.seller !== owner;
         if (pend) pendingLeft--;
         const pdate = d.date > dayStr(-1) ? d.date : dayStr(Math.min(0, -Math.floor(rand() * 5)));
-        await bulk(cl, 'payments', ['account_id', 'branch_id', 'invoice_id', 'type', 'date', 'usd', 'khr', 'eq', 'method', 'status', 'created_by', 'approved_by'],
-          [[aid, d.branch, d.id, d.type, pdate < d.date ? d.date : pdate, amt, 0, amt, 'សាច់ប្រាក់', pend ? 'pending' : 'approved', pend ? d.seller : owner, pend ? null : owner]]);
+        PAYS.push([aid, d.branch, d.id, d.type, pdate < d.date ? d.date : pdate, amt, 0, amt, 'សាច់ប្រាក់', pend ? 'pending' : 'approved', pend ? d.seller : owner, pend ? null : owner]);
       }
     }
+    await bulk(cl, 'invoices', ['id', 'account_id', 'branch_id', 'inv_no', 'type', 'date', 'party', 'phone', 'seller_id', 'seller_name', 'pay_method', 'ptype', 'total', 'paid_usd', 'paid_khr', 'paid_eq', 'rate', 'due_date', 'status', 'created_by', 'approved_by', 'approved_at', 'reject_reason'], INV);
+    await bulk(cl, 'invoice_lines', ['invoice_id', 'product_id', 'code', 'name', 'unit', 'qty', 'baseqty', 'price', 'disc', 'amount', 'cost', 'cur', 'oprice', 'oamount'], LINES);
+    await bulk(cl, 'stock_moves', ['account_id', 'branch_id', 'product_id', 'qty', 'kind', 'invoice_id', 'ref', 'created_at', 'created_by'], MOVES);
+    await bulk(cl, 'cash_entries', ['account_id', 'branch_id', 'kind', 'date', 'etype', 'descr', 'amount', 'cur', 'eq', 'method', 'status', 'created_by', 'approved_by'], CASH);
+    await bulk(cl, 'payments', ['account_id', 'branch_id', 'invoice_id', 'type', 'date', 'usd', 'khr', 'eq', 'method', 'status', 'created_by', 'approved_by'], PAYS);
     await cq(cl, `insert into counters(account_id,key,val) values($1,'S',$2),($1,'B',$3) on conflict(account_id,key) do update set val=excluded.val`, [aid, sNo, bNo]);
     return { aid, shop: cfg.shop, branches: bid.length, sales: sNo, purchases: bNo };
   });
 }
 
-export async function createDemo() {
+export async function createDemo(only?: number) {
   await q(`alter table accounts add column if not exists is_demo boolean not null default false`);
   const out: any[] = [];
   const specs = [
@@ -183,7 +194,9 @@ export async function createDemo() {
         { name: 'រិទ្ធ សំណាង', username: 'demo2_seller3', role: 'seller', br: [2] }, { name: 'ជា ស្រីមុំ', username: 'demo2_seller4', role: 'seller', br: [0, 1] },
         { name: 'អ្នកមើលរបាយការណ៍', username: 'demo2_viewer', role: 'viewer', br: [0, 1, 2] }] },
   ];
-  for (const s of specs) {
+  for (let si = 0; si < specs.length; si++) {
+    if (only !== undefined && only !== si) continue;
+    const s = specs[si];
     const exists = await q1(`select 1 from users where lower(username)=lower($1)`, [s.owner[1]]);
     if (exists) { out.push({ shop: s.shop, skipped: true }); continue; }
     out.push(await buildAccount(s));

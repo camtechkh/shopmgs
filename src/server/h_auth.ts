@@ -20,11 +20,12 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
 
 export async function seedAccount(c: any, aid: number, shopName: string) {
   await cq(c, `insert into branches(account_id,code,name,is_main) values($1,'B01','សាខាកណ្ដាល',true)`, [aid]);
-  for (const [k, v] of Object.entries({ ...DEFAULT_SETTINGS, shop_name: shopName }))
-    await cq(c, `insert into settings(account_id,key,value) values($1,$2,$3)`, [aid, k, v]);
-  for (const [t, vals] of Object.entries(DEFAULT_LISTS))
-    for (let i = 0; i < vals.length; i++)
-      await cq(c, `insert into lists(account_id,type,value,sort) values($1,$2,$3,$4)`, [aid, t, vals[i], i]);
+  const sv: any[] = [aid]; const sp: string[] = [];
+  for (const [k, v] of Object.entries({ ...DEFAULT_SETTINGS, shop_name: shopName })) { sv.push(k, v); sp.push(`($1,$${sv.length - 1},$${sv.length})`); }
+  await cq(c, `insert into settings(account_id,key,value) values ${sp.join(',')}`, sv);
+  const lv: any[] = [aid]; const lp: string[] = [];
+  for (const [t, vals] of Object.entries(DEFAULT_LISTS)) vals.forEach((v, i) => { lv.push(t, v, i); lp.push(`($1,$${lv.length - 2},$${lv.length - 1},$${lv.length})`); });
+  await cq(c, `insert into lists(account_id,type,value,sort) values ${lp.join(',')}`, lv);
 }
 
 async function setCookie(uid: number) {
