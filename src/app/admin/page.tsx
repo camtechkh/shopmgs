@@ -1,4 +1,5 @@
 'use client';
+import { AccountPanels } from '@/components/AccountPanels';
 import { useCallback, useEffect, useState } from 'react';
 import { Col, DataTable } from '@/components/DataTable';
 import { Field, Modal, Tag, ToastProvider, confirmKh, useAction } from '@/components/ui';
@@ -37,7 +38,7 @@ function Admin() {
   const [e, setE] = useState<any>(null);
   const [pw, setPw] = useState<any>(null);
   const [hist, setHist] = useState<any>(null);
-  const [me, setMe] = useState({ old: '', next: '' });
+  const [prof, setProf] = useState({ name: '', username: '', password: '' });
   const [showMe, setShowMe] = useState(false);
   const [logs, setLogs] = useState<any[]>([]);
   const [acts, setActs] = useState<any[]>([]);
@@ -88,6 +89,7 @@ function Admin() {
   const [demoMsg, setDemoMsg] = useState<any>(null);
   const mkDemo = async () => { const r = await run(async () => { const a = await api<any>('admin/demo/create', { body: { only: 0 } }); const b = await api<any>('admin/demo/create', { body: { only: 1 } }); return { password: a.password, results: [...a.results, ...b.results] }; }); if (r) { setDemoMsg(r); } load(true); };
   const rmDemo = async () => { if (!confirmKh('លុបហាងគម្រូទាំងអស់ (និងអ្នកប្រើ ទំនិញ ការលក់របស់ពួកគេ)? ហាងពិតមិនត្រូវបានប៉ះពាល់ទេ')) return; const r = await run(() => api<any>('admin/demo/delete', { body: {} }), 'បានលុបហាងគម្រូ'); if (r) { setDemoMsg(null); load(true); } };
+  useEffect(() => { api<any>('me').then((r) => r.user && setProf((p) => ({ ...p, name: r.user.name, username: r.user.username }))).catch(() => {}); }, []);
   const logout = async () => { await api('auth/logout', { body: {} }); location.href = '/login'; };
   const toggleUser = async (r: any) => { const to = r.status === 'active' ? 'suspended' : 'active'; if (to === 'suspended' && !confirmKh(`ផ្អាកគណនី "${r.username}"? គាត់នឹងចូលមិនបាន`)) return; if (await run(() => api(`admin/users/${r.id}/status`, { method: 'PUT', body: { status: to } }), to === 'active' ? 'បានបើកគណនី' : 'បានផ្អាកគណនី')) load(true); };
   const openHist = async (r: any) => { setHist({ u: r, loading: true }); try { const h = await api<any>(`admin/users/${r.id}/history`, { fresh: true }); setHist({ u: r, ...h }); } catch { setHist(null); } };
@@ -100,7 +102,7 @@ function Admin() {
         <button className="btn" onClick={() => load(true)}>🔄 ផ្ទុកឡើងវិញ</button>
         <button className="btn" disabled={busy} onClick={mkDemo}>🧪 {busy ? 'កំពុងបង្កើត...' : 'បង្កើតហាងគម្រូ'}</button>
         {d?.accounts.some((a: any) => a.is_demo) && <button className="btn danger" disabled={busy} onClick={rmDemo}>🗑 លុបហាងគម្រូទាំងអស់</button>}
-        <button className="btn" onClick={() => setShowMe(true)}>🔑 ប្តូរពាក្យសម្ងាត់</button><button className="btn" onClick={logout}>🚪 ចាកចេញ</button></div>
+        <button className="btn" onClick={() => setShowMe(true)}>👤 គណនីខ្ញុំ</button><button className="btn" onClick={logout}>🚪 ចាកចេញ</button></div>
       {demoMsg && <div className="card" style={{ marginBottom: 12, background: '#f0fdf4' }}><b>បានបង្កើតហាងគម្រូ</b> — ពាក្យសម្ងាត់ទាំងអស់: <b>{demoMsg.password}</b><br />
         ម្ចាស់ហាង: <b>demo1_owner</b> (១ សាខា) · <b>demo2_owner</b> (៣ សាខា) · អ្នកលក់: demo1_seller1, demo2_seller1 ... · ម្ចាស់សាខា: demo2_mgr_sr, demo2_mgr_btb · អ្នកមើល: demo2_viewer
         {demoMsg.results.some((r: any) => r.skipped) && <div className="mut">(ហាងខ្លះមានរួចហើយ ត្រូវបានរំលង)</div>}</div>}
@@ -158,8 +160,14 @@ function Admin() {
           <Field label="កំណត់ចំណាំ"><input value={e.note} onChange={(x) => setE({ ...e, note: x.target.value })} /></Field></div></Modal>}
       {pw && <Modal title={'កំណត់ពាក្យសម្ងាត់ថ្មី: ' + pw.name} onClose={() => setPw(null)} foot={<><button className="btn" onClick={() => setPw(null)}>បោះបង់</button><button className="btn pri" disabled={busy} onClick={async () => { if (await run(() => api(`admin/users/${pw.id}/password`, { method: 'PUT', body: { password: pw.password } }), 'បានប្តូរ')) setPw(null); }}>រក្សាទុក</button></>}>
         <Field label="ពាក្យសម្ងាត់ថ្មី (យ៉ាងតិច ៦ តួ)"><input value={pw.password} onChange={(x) => setPw({ ...pw, password: x.target.value })} /></Field></Modal>}
-      {showMe && <Modal title="ប្តូរពាក្យសម្ងាត់របស់ខ្ញុំ" onClose={() => setShowMe(false)} foot={<button className="btn pri" disabled={busy} onClick={async () => { if (await run(() => api('auth/password-super', { body: me }), 'បានប្តូរ')) setShowMe(false); }}>រក្សាទុក</button>}>
-        <div className="grid"><Field label="ពាក្យសម្ងាត់ចាស់"><input type="password" value={me.old} onChange={(x) => setMe({ ...me, old: x.target.value })} /></Field><Field label="ពាក្យសម្ងាត់ថ្មី"><input type="password" value={me.next} onChange={(x) => setMe({ ...me, next: x.target.value })} /></Field></div></Modal>}
+      {showMe && <Modal title="👤 គណនី Super Admin របស់ខ្ញុំ" size="lg" onClose={() => setShowMe(false)}>
+        <div className="card" style={{ marginBottom: 12 }}><h3>ឈ្មោះ & ឈ្មោះគណនី</h3>
+          <div className="grid g2"><Field label="ឈ្មោះបង្ហាញ"><input value={prof.name} onChange={(x) => setProf({ ...prof, name: x.target.value })} /></Field>
+            <Field label="ឈ្មោះគណនី (ចូលប្រើ)"><input value={prof.username} onChange={(x) => setProf({ ...prof, username: x.target.value })} /></Field>
+            <Field label="ពាក្យសម្ងាត់បច្ចុប្បន្ន (ចាំបាច់ពេលប្តូរឈ្មោះគណនី)" span={2}><input type="password" value={prof.password} onChange={(x) => setProf({ ...prof, password: x.target.value })} /></Field></div>
+          <button className="btn pri" style={{ marginTop: 8 }} disabled={busy} onClick={async () => { if (await run(() => api('admin/me', { method: 'PUT', body: prof }), 'បានរក្សាទុក — ចូលលើកក្រោយប្រើឈ្មោះថ្មី')) setProf({ ...prof, password: '' }); }}>រក្សាទុក</button></div>
+        <AccountPanels base="admin/" hideDisplay />
+      </Modal>}
     </div>
   );
 }

@@ -5,14 +5,16 @@ import { bad, route, str, HttpError, getSettings } from './core';
 import { channelsOf, checkOtp, deliver, newOtp } from './security';
 import { sendEmail, services } from './notify';
 import { buildBackup } from './h_report';
+import { checkUsername } from './h_auth';
 
-/* ---------- security: contact verification + 2FA ---------- */
-route('GET', 'security', 'viewer', async (c) => {
+/* ---------- security: contact verification + 2FA (same handlers for shop users and the Super Admin) ---------- */
+for (const [P, MIN] of [['', 'viewer'], ['admin/', 'super']] as ['' | 'admin/', 'viewer' | 'super'][]) {
+route('GET', P + 'security', MIN, async (c) => {
   const u = await q1<any>(`select email,email_verified,tg_chat,tg_verified,phone,phone_verified,twofa from users where id=$1`, [c.uid]);
   const devices = await q(`select id,label,ip,created_at,last_used from trusted_devices where user_id=$1 order by last_used desc limit 20`, [c.uid]);
   return { ...u, devices, services: services(), channels: channelsOf(u).map((x) => x.label) };
 });
-route('POST', 'contact/send', 'viewer', async (c) => {
+route('POST', P + 'contact/send', MIN, async (c) => {
   const ch = String(c.body.channel);
   let target = str(c.body.target, 120);
   if (ch === 'email') {
@@ -33,7 +35,7 @@ route('POST', 'contact/send', 'viewer', async (c) => {
   if (!ok) throw new HttpError(503, ch === 'email' ? 'មិនអាចផ្ញើអ៊ីមែលបានទេ — Super Admin មិនទាន់កំណត់ SMTP' : ch === 'tg' ? 'មិនអាចផ្ញើ Telegram បានទេ — សូមចុច Start ជាមួយ Bot ជាមុនសិន ឬ Bot មិនទាន់កំណត់' : 'មិនអាចផ្ញើ SMS បានទេ — មិនទាន់កំណត់សេវា SMS');
   return { ok: true };
 });
-route('POST', 'contact/verify', 'viewer', async (c) => {
+route('POST', P + 'contact/verify', MIN, async (c) => {
   const ch = String(c.body.channel);
   if (!['email', 'tg', 'sms'].includes(ch)) throw bad('ប្រភេទមិនត្រឹមត្រូវ');
   const r = await checkOtp(c.uid, 'verify_' + ch, String(c.body.code || ''));
@@ -42,7 +44,7 @@ route('POST', 'contact/verify', 'viewer', async (c) => {
   await q(`update users set ${col}=true where id=$1`, [c.uid]);
   return { ok: true };
 });
-route('PUT', 'security/twofa', 'viewer', async (c) => {
+route('PUT', P + 'security/twofa', MIN, async (c) => {
   const on = !!c.body.enabled;
   if (on) {
     const u = await q1<any>(`select * from users where id=$1`, [c.uid]);
@@ -51,8 +53,22 @@ route('PUT', 'security/twofa', 'viewer', async (c) => {
   await q(`update users set twofa=$2 where id=$1`, [c.uid, on]);
   return { ok: true };
 });
-route('DELETE', 'security/devices/:id', 'viewer', async (c) => {
+route('DELETE', P + 'security/devices/:id', MIN, async (c) => {
   await q(`delete from trusted_devices where id=$1 and user_id=$2`, [c.params.id, c.uid]);
+  return { ok: true };
+});
+}
+
+route('PUT', 'admin/me', 'super', async (c) => {
+  const u = await q1<any>(`select * from users where id=$1`, [c.uid]);
+  const bcrypt = (await import('bcryptjs')).default;
+  const username = str(c.body.username, 60), name = str(c.body.name, 100) || u.name;
+  if (username !== u.username) {
+    if (!(await bcrypt.compare(String(c.body.password || ''), u.password_hash))) throw bad('សូមបញ្ចូលពាក្យសម្ងាត់បច្ចុប្បន្នដើម្បីប្តូរឈ្មោះគណនី');
+    checkUsername(username);
+    if (await q1(`select 1 from users where account_id is null and lower(username)=lower($1) and id<>$2`, [username, c.uid])) throw bad('ឈ្មោះគណនីនេះមានរួចហើយ');
+  }
+  await q(`update users set username=$2, name=$3 where id=$1`, [c.uid, username, name]);
   return { ok: true };
 });
 route('PUT', 'admin/users/:id/twofa-off', 'super', async (c) => {

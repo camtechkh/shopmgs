@@ -39,7 +39,7 @@ async function setCookie(uid: number) {
     httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', path: '/', maxAge: 60 * 60 * 24 * 30,
   });
 }
-const checkUsername = (u: string) => {
+export const checkUsername = (u: string) => {
   if (!/^[A-Za-z0-9._@-]{3,40}$/.test(u)) throw bad('ឈ្មោះគណនីត្រូវមាន ៣-៤០ តួ (អក្សរឡាតាំង លេខ . _ - @)');
 };
 const checkPass = (p: string) => {
@@ -71,7 +71,7 @@ route('POST', 'auth/login', 'public', async (c) => {
     if (a?.status !== 'active') throw fail('ហាងត្រូវបានផ្អាក', new HttpError(403, 'ហាងនេះត្រូវបានផ្អាក សូមទាក់ទងអ្នកគ្រប់គ្រងប្រព័ន្ធ'));
   }
   const chs = channelsOf(u);
-  if (u.twofa && u.role !== 'super' && chs.length && !(await isTrusted(u.id))) {
+  if (u.twofa && chs.length && !(await isTrusted(u.id))) {
     const code = await newOtp(u.id, 'login');
     const sent = await Promise.all(chs.map((x) => deliver(x.ch, x.target, `កូដចូលប្រើ ${u.name}: ${code} (មានសុពលភាព ១០ នាទី)។ កុំចែករំលែកកូដនេះ។`, 'កូដចូលប្រើប្រព័ន្ធ')));
     if (!sent.some(Boolean)) throw new HttpError(503, 'មិនអាចផ្ញើកូដផ្ទៀងផ្ទាត់បានទេ សូមទាក់ទងអ្នកគ្រប់គ្រង');
