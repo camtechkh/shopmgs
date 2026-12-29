@@ -20,9 +20,10 @@ export function InvoiceForm({ type }: { type: 'sale' | 'buy' }) {
   const [team, setTeam] = useState<any[]>([]);
   const [q, setQ] = useState(''); const [cat, setCat] = useState('');
   const [cart, setCart] = useState<Line[]>([]);
-  const mkForm = () => ({ date: todayStr(), party: '', phone: '', addr: '', ptype: 'retail', pay_method: '', paid_usd: '', paid_khr: '', due_date: addDays(todayStr(), Number(settings.default_due_days) || 7), note: '', seller_id: '' });
+  const mkForm = () => ({ date: todayStr(), party: '', phone: '', addr: '', ptype: 'retail', pay_method: '', recv_usd: '', recv_khr: '', due_date: addDays(todayStr(), Number(settings.default_due_days) || 7), note: '', seller_id: '' });
   const [f, setF] = useState(mkForm());
   const [view, setView] = useState<number | null>(null);
+  const [printNow, setPrintNow] = useState(false);
   const loadProds = () => api<any[]>('products', { qs: { branch: branchId } }).then((r) => setProds(r.filter((p) => p.active)));
   useEffect(() => { if (branchId) loadProds().catch(() => {}); /* eslint-disable-next-line */ }, [branchId]);
   useEffect(() => { api<any[]>('parties', { qs: { kind: isSale ? 'customer' : 'supplier' } }).then(setParties).catch(() => {}); }, [isSale]);
@@ -51,19 +52,33 @@ export function InvoiceForm({ type }: { type: 'sale' | 'buy' }) {
 
   const lineUsd = (l: Line) => { const p = pm.get(l.pid); if (!p || l.free) return 0; const o = l.qty * l.price * (1 - l.disc / 100); return p.cur === 'KHR' ? o / rate : o; };
   const total = cart.reduce((a, l) => a + lineUsd(l), 0);
-  const paid = (Number(f.paid_usd) || 0) + (Number(f.paid_khr) || 0) / rate;
-  const debt = Math.max(0, total - paid);
+  const recvUsd = Number(f.recv_usd) || 0, recvKhr = Number(f.recv_khr) || 0;
+  const recvEq = recvUsd + recvKhr / rate;
+  const paid = Math.min(total, recvEq);                       // amount applied to the invoice
+  const debt = Math.max(0, total - recvEq);
+  const change = Math.max(0, recvEq - total);                 // លុយអាប់ (change to give back)
+  const changeKhr = Math.round((change * rate) / 100) * 100;  // rounded to 100៛
+  // net cash kept = received − change (change is taken from the USD first, then KHR)
+  const applied = () => { let u = recvUsd, k = recvKhr, ch = change; const fromU = Math.min(u, ch); u -= fromU; ch -= fromU; k = Math.max(0, k - ch * rate); return { u: +u.toFixed(2), k: Math.round(k) }; };
   const needApproval = isSale && isSeller && settings.approve_seller !== '0';
 
   const submit = async () => {
     if (!cart.length) return toast('សូមជ្រើសទំនិញយ៉ាងតិចមួយ', 'err');
-    const r = await run(() => api<any>('invoices', { body: { type, branch_id: branchId, ...f, seller_id: f.seller_id || undefined, lines: cart.map((l) => ({ product_id: l.pid, qty: l.qty, unit: l.unit, price: l.price, disc: l.disc, free: l.free })) } }));
+    const r = await run(() => api<any>('invoices', { body: { type, branch_id: branchId, ...f, paid_usd: applied().u, paid_khr: applied().k, seller_id: f.seller_id || undefined, lines: cart.map((l) => ({ product_id: l.pid, qty: l.qty, unit: l.unit, price: l.price, disc: l.disc, free: l.free })) } }));
     if (r) {
       toast(r.status === 'pending' ? `បានកត់ត្រា ${r.inv_no} — រង់ចាំអនុម័ត` : `បានរក្សាទុក ${r.inv_no}`, 'ok');
-      setCart([]); setF(mkForm()); loadProds(); app.reload(); setView(r.id);
+      setCart([]); setF(mkForm()); loadProds(); app.reload(); setView(r.id); setPrintNow(settings.auto_print === '1');
     }
   };
-  const fillFull = () => setF({ ...f, paid_usd: total.toFixed(2), paid_khr: '' });
+  const fillFull = () => setF({ ...f, recv_usd: total.toFixed(2), recv_khr: '' });
+  const addCash = (cur: 'usd' | 'khr', v: number) => setF((x) => ({ ...x, [cur === 'usd' ? 'recv_usd' : 'recv_khr']: String((Number(cur === 'usd' ? x.recv_usd : x.recv_khr) || 0) + v) }));
+  // keyboard: Enter in search adds the exact code match, or the only/first result
+  const onSearchEnter = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Enter' || !q.trim()) return;
+    const ex = prods.find((p) => p.code.toLowerCase() === q.trim().toLowerCase()) || (shown.length ? shown[0] : null);
+    if (ex) { add(ex); setQ(''); }
+  };
+  const [cur, setCur] = useState<'usd' | 'khr'>('usd');
 
   return (
     <div>
@@ -71,10 +86,10 @@ export function InvoiceForm({ type }: { type: 'sale' | 'buy' }) {
       <div className="pos">
         <div className="card">
           <div className="toolbar">
-            <input className="search" placeholder="🔍 ស្វែងរកទំនិញ ឬកូដ..." value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
-            <select value={cat} onChange={(e) => setCat(e.target.value)}><option value="">គ្រប់ប្រភេទ</option>{cats.map((c) => <option key={c}>{c}</option>)}</select>
-            {branches.length > 1 && <select value={branchId} onChange={(e) => setBranchId(Number(e.target.value))}>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>}
+            <input className="search" placeholder="🔍 ស្វែងរកទំនិញ ឬស្កែនកូដ រួចចុច Enter..." value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={onSearchEnter} autoFocus />
+                        {branches.length > 1 && <select value={branchId} onChange={(e) => setBranchId(Number(e.target.value))}>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>}
           </div>
+          <div className="chips"><span className={'chip ' + (!cat ? 'on' : '')} onClick={() => setCat('')}>ទាំងអស់</span>{cats.map((c) => <span key={c} className={'chip ' + (cat === c ? 'on' : '')} onClick={() => setCat(c)}>{c}</span>)}</div>
           <div className="pgrid">
             {shown.map((p) => {
               const low = isSale && p.kind === 'stock' && p.stock <= 0;
@@ -93,7 +108,7 @@ export function InvoiceForm({ type }: { type: 'sale' | 'buy' }) {
           </div>
         </div>
 
-        <div className="card" style={{ position: 'sticky', top: 60 }}>
+        <div className="card posbox">
           <h3>{isSale ? '🛒 វិក្កយបត្រលក់' : '📥 វិក្កយបត្រទិញចូល'}</h3>
           <div className="grid g2" style={{ marginBottom: 10 }}>
             <Field label="កាលបរិច្ឆេទ"><input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></Field>
@@ -105,7 +120,7 @@ export function InvoiceForm({ type }: { type: 'sale' | 'buy' }) {
             <Field label="ទូរស័ព្ទ"><input value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
             {isSale && isMgr && <Field label="អ្នកលក់" span={2}><select value={f.seller_id} onChange={(e) => setF({ ...f, seller_id: e.target.value })}><option value="">ខ្លួនខ្ញុំ ({user.name})</option>{team.filter((t) => t.role === 'seller' || t.role === 'manager' || t.role === 'owner').map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></Field>}
           </div>
-          <div>
+          <div className="cartbox">
             {!cart.length && <div className="empty">ចុចលើទំនិញដើម្បីបន្ថែម</div>}
             {cart.map((l, i) => {
               const p = pm.get(l.pid); if (!p) return null;
@@ -132,14 +147,18 @@ export function InvoiceForm({ type }: { type: 'sale' | 'buy' }) {
             })}
           </div>
           <div style={{ marginTop: 10 }}>
-            <div className="sum big"><span>សរុប</span><span>{usd(total)}</span></div>
-            <div className="sum mut"><span></span><span>{khr(total, rate)}</span></div>
-            <div className="grid g2" style={{ marginTop: 6 }}>
-              <Field label="បានបង់ ($)"><input type="number" step="0.01" value={f.paid_usd} onChange={(e) => setF({ ...f, paid_usd: e.target.value })} /></Field>
-              <Field label="បានបង់ (៛)"><input type="number" step="100" value={f.paid_khr} onChange={(e) => setF({ ...f, paid_khr: e.target.value })} /></Field>
-              <Field label="វិធីបង់"><select value={f.pay_method} onChange={(e) => setF({ ...f, pay_method: e.target.value })}><option value="">-</option>{(lists.pay_method || []).map((m) => <option key={m}>{m}</option>)}</select></Field>
-              <div style={{ display: 'flex', alignItems: 'flex-end' }}><button className="btn" style={{ width: '100%', justifyContent: 'center' }} onClick={fillFull} disabled={!total}>បង់ពេញ</button></div>
+            <div className="totbox"><div className="l">សរុបត្រូវបង់</div><div className="v">{usd(total)}</div><div className="k">{khr(total, rate)}</div></div>
+            <div className="seg"><button className={cur === 'usd' ? 'on' : ''} onClick={() => setCur('usd')}>💵 ដុល្លារ ($)</button><button className={cur === 'khr' ? 'on' : ''} onClick={() => setCur('khr')}>៛ រៀល</button></div>
+            <div className="quick">
+              {(cur === 'usd' ? [1, 2, 5, 10, 20, 50, 100] : [1000, 2000, 5000, 10000, 20000, 50000, 100000]).map((v) => <button key={v} className="btn sm" onClick={() => addCash(cur, v)}>+{cur === 'usd' ? '$' + v : n0(v) + '៛'}</button>)}
+              <button className="btn sm pri" onClick={fillFull} disabled={!total}>បង់ពេញ</button>
             </div>
+            <div className="grid g2" style={{ marginTop: 6 }}>
+              <Field label={isSale ? 'ទទួលប្រាក់ ($)' : 'បានបង់ ($)'}><input type="number" step="0.01" inputMode="decimal" value={f.recv_usd} onChange={(e) => setF({ ...f, recv_usd: e.target.value })} /></Field>
+              <Field label={isSale ? 'ទទួលប្រាក់ (៛)' : 'បានបង់ (៛)'}><input type="number" step="100" inputMode="numeric" value={f.recv_khr} onChange={(e) => setF({ ...f, recv_khr: e.target.value })} /></Field>
+            </div>
+            {change > 0.004 && <div className="changebox"><span>💰 លុយអាប់ (សងអតិថិជន)</span><b>{usd(change)} <span className="mut">≈</span> {n0(changeKhr)}៛</b></div>}
+            <Field label="វិធីបង់"><select value={f.pay_method} onChange={(e) => setF({ ...f, pay_method: e.target.value })}><option value="">-</option>{(lists.pay_method || []).map((m) => <option key={m}>{m}</option>)}</select></Field>
             {debt > 0.005 && (
               <div className="card" style={{ background: '#fff7ed', marginTop: 8, padding: 10 }}>
                 <div className="sum"><span>នៅជំពាក់</span><b className="err">{usd(debt)} ({khr(debt, rate)})</b></div>
@@ -155,7 +174,7 @@ export function InvoiceForm({ type }: { type: 'sale' | 'buy' }) {
           </div>
         </div>
       </div>
-      {view && <InvoiceView id={view} onClose={() => setView(null)} />}
+      {view && <InvoiceView id={view} autoPrint={printNow} onClose={() => { setView(null); setPrintNow(false); }} />}
     </div>
   );
 }

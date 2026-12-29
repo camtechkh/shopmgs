@@ -39,7 +39,8 @@ export function printHtml(title: string, bodyHtml: string, landscape = false, pa
   w.document.open(); w.document.write(`<!doctype html><html lang="km"><head><meta charset="utf-8"><title>${esc(title)}</title></head><body></body></html>`); w.document.close();
   cloneStyles(w.document);
   const st = w.document.createElement('style');
-  st.textContent = PRINT_CSS + `@page{size:${paper}${landscape ? ' landscape' : ''};margin:10mm}`;
+  const rc = /^(80|58)mm/.test(paper);
+  st.textContent = PRINT_CSS + `@page{size:${paper}${landscape ? ' landscape' : ''};margin:${rc ? '2mm' : '10mm'}}` + (rc ? 'body{padding:0}.inv.rc{margin:0 auto}' : '');
   w.document.head.appendChild(st);
   w.document.body.innerHTML = bodyHtml;
   const go = () => setTimeout(() => { w.focus(); w.print(); }, 350);

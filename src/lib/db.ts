@@ -9,7 +9,7 @@ const g = globalThis as unknown as { _pgpool?: Pool };
 function make(): Pool {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error('DATABASE_URL មិនទាន់កំណត់');
-  return new Pool({ connectionString: url, max: 5, idleTimeoutMillis: 20000, connectionTimeoutMillis: 15000 });
+  return new Pool({ connectionString: url, max: 8, idleTimeoutMillis: 60000, connectionTimeoutMillis: 15000, keepAlive: true });
 }
 export function pool(): Pool {
   return (g._pgpool ||= make());

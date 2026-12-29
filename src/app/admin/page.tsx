@@ -9,7 +9,7 @@ function Stat({ l, v, s, c }: { l: string; v: any; s?: string; c?: string }) {
 }
 const dt = (v: any) => (v ? new Date(v).toLocaleString('en-GB', { timeZone: 'Asia/Phnom_Penh', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).replace(',', '') : '-');
 const ago = (v: any) => { if (!v) return '-'; const s = Math.max(0, (Date.now() - new Date(v).getTime()) / 1000); if (s < 90) return 'ឥឡូវនេះ'; if (s < 3600) return Math.round(s / 60) + ' នាទីមុន'; if (s < 86400) return Math.round(s / 3600) + ' ម៉ោងមុន'; return Math.round(s / 86400) + ' ថ្ងៃមុន'; };
-const EV: Record<string, [string, string]> = { login: ['ចូលជោគជ័យ', 'ok'], fail: ['ចូលមិនបាន', 'err'], logout: ['ចាកចេញ', 'info'], register: ['ចុះឈ្មោះថ្មី', 'pri'] };
+const EV: Record<string, [string, string]> = { login: ['ចូលជោគជ័យ', 'ok'], fail: ['ចូលមិនបាន', 'err'], logout: ['ចាកចេញ', 'info'], register: ['ចុះឈ្មោះថ្មី', 'pri'], twofa: ['ស្នើកូដ 2FA', 'warn'] };
 const Dot = ({ on }: { on: boolean }) => <span title={on ? 'កំពុងប្រើ (online)' : 'មិន online'} style={{ display: 'inline-block', width: 9, height: 9, borderRadius: 99, background: on ? '#22c55e' : '#cbd5e1', boxShadow: on ? '0 0 0 3px #dcfce7' : 'none', marginRight: 6 }} />;
 const dev = (r: any) => [r.browser || r.last_browser, r.os || r.last_os].filter(Boolean).join(' · ');
 
@@ -65,6 +65,7 @@ function Admin() {
   ];
   const ucols: Col<any>[] = [
     { key: 'name', label: 'ឈ្មោះ', render: (r) => <span><Dot on={r.online} />{r.name}</span>, val: (r) => r.name }, { key: 'username', label: 'គណនី' }, { key: 'account', label: 'ហាង' }, { key: 'role', label: 'តួនាទី', val: (r) => ROLE_KH[r.role] }, { key: 'branches', label: 'សាខា' },
+    { key: 'email', label: 'Email', render: (r) => <span>{r.email}{r.email && (r.email_verified ? ' ✔' : ' ?')}</span>, val: (r) => r.email }, { key: 'twofa', label: '2FA', val: (r) => (r.twofa ? 'បើក' : '-') },
     { key: 'last_ip', label: 'IP' }, { key: 'last_geo', label: 'ទីតាំង' }, { key: 'last_browser', label: 'Browser' }, { key: 'last_os', label: 'OS' }, { key: 'last_device', label: 'Device' },
     { key: 'last_seen', label: 'ប្រើចុងក្រោយ', val: (r) => (r.last_seen ? ago(r.last_seen) : '-') },
     { key: 'login_count', label: 'ចូល (ដង)', total: true, fmt: '#,##0' }, { key: 'last_login', label: 'ចូលចុងក្រោយ', val: (r) => dt(r.last_login) },
@@ -110,6 +111,8 @@ function Admin() {
           <Stat l="🟢 កំពុង online (៥ នាទី)" v={t.online} s={`ចូល ១ ថ្ងៃ ${t.active1} · ៧ ថ្ងៃ ${t.active7}`} c="#16a34a" />
           <Stat l="សាខា · ទំនិញ · វិក្កយបត្រ" v={`${t.branches} · ${t.products} · ${t.invoices}`} s={`ការលក់សរុប $${n2(t.sales_total)}`} c="#d97706" />
         </div>
+        <div className="card" style={{ marginBottom: 14, padding: '8px 14px' }}><div className="row" style={{ fontSize: 13 }}><b>សេវាផ្ញើសារ:</b>
+          {([['email', '📧 Email (SMTP)'], ['telegram', '✈️ Telegram'], ['sms', '📱 SMS'], ['cron', '⏱ Auto-backup (CRON_SECRET)']] as [string, string][]).map(([k, l]) => <span key={k} className={'tag ' + (d.services?.[k] ? 'ok' : 'warn')}>{l}: {d.services?.[k] ? 'បើក' : 'មិនទាន់កំណត់'}</span>)}</div></div>
         <div className="card">
           <div className="tabs">{TABS.map(([k, l]) => <div key={k} className={'tab ' + (tab === k ? 'on' : '')} onClick={() => setTab(k)}>{l}</div>)}</div>
           {tab === 'ov' && <>
@@ -131,10 +134,10 @@ function Admin() {
                 <a className="mut" style={{ cursor: 'pointer', fontSize: 13 }} onClick={() => setTab('ac')}>មើលទាំងអស់ →</a></div>
             </div></>}
           {tab === 'acc' && <DataTable title="ហាងទាំងអស់" cols={acols} rows={d.accounts} rowKey={(r) => r.id} actions={(r) => <div style={{ display: "flex", gap: 4, flexWrap: "nowrap" }}><button className="btn sm" onClick={() => setE({ ...r })}>គ្រប់គ្រង</button><button className="btn sm" onClick={() => { setAf({ account: String(r.id), days: '30', q: '' }); setTab('ac'); }}>សកម្មភាព</button></div>} />}
-          {tab === 'usr' && <DataTable title="អ្នកប្រើទាំងអស់" cols={ucols} rows={users} rowKey={(r) => r.id} actions={(r) => <div style={{ display: "flex", gap: 4, flexWrap: "nowrap" }}><button className="btn sm" onClick={() => openHist(r)}>ប្រវត្តិ</button><button className={'btn sm' + (r.status === 'active' ? ' danger' : '')} onClick={() => toggleUser(r)}>{r.status === 'active' ? 'ផ្អាក' : 'បើក'}</button><button className="btn sm" onClick={() => setPw({ id: r.id, name: r.name, password: '' })}>ពាក្យសម្ងាត់</button></div>} />}
+          {tab === 'usr' && <DataTable title="អ្នកប្រើទាំងអស់" cols={ucols} rows={users} rowKey={(r) => r.id} actions={(r) => <div style={{ display: "flex", gap: 4, flexWrap: "nowrap" }}><button className="btn sm" onClick={() => openHist(r)}>ប្រវត្តិ</button><button className={'btn sm' + (r.status === 'active' ? ' danger' : '')} onClick={() => toggleUser(r)}>{r.status === 'active' ? 'ផ្អាក' : 'បើក'}</button><button className="btn sm" onClick={() => setPw({ id: r.id, name: r.name, password: '' })}>ពាក្យសម្ងាត់</button>{r.twofa && <button className="btn sm" title="បិទ 2FA (ករណីភ្លេច/បាត់ទូរស័ព្ទ)" onClick={async () => { if (confirmKh(`បិទ 2FA របស់ ${r.username}?`) && await run(() => api(`admin/users/${r.id}/twofa-off`, { method: 'PUT', body: {} }), 'បានបិទ 2FA')) load(true); }}>បិទ 2FA</button>}</div>} />}
           {tab === 'br' && <DataTable title="សាខាទាំងអស់" cols={bcols} rows={branches} rowKey={(r) => r.id} />}
           {tab === 'lg' && <DataTable title="ប្រវត្តិចូល/ចាកចេញ" loading={loading} cols={lcols} rows={logs} rowKey={(r) => r.id} toolbar={<div className="row">
-            {sel(lf.event, (v) => setLf({ ...lf, event: v }), [['', 'ទាំងអស់'], ['login', 'ចូលជោគជ័យ'], ['fail', 'ចូលមិនបាន'], ['logout', 'ចាកចេញ'], ['register', 'ចុះឈ្មោះថ្មី']])}{sel(lf.days, (v) => setLf({ ...lf, days: v }), DAYS)}</div>} />}
+            {sel(lf.event, (v) => setLf({ ...lf, event: v }), [['', 'ទាំងអស់'], ['login', 'ចូលជោគជ័យ'], ['fail', 'ចូលមិនបាន'], ['logout', 'ចាកចេញ'], ['register', 'ចុះឈ្មោះថ្មី'], ['twofa', 'ស្នើកូដ 2FA']])}{sel(lf.days, (v) => setLf({ ...lf, days: v }), DAYS)}</div>} />}
           {tab === 'ac' && <DataTable title="សកម្មភាពអ្នកប្រើ (បង្កើតហាង សាខា ការលក់ ...)" loading={loading} cols={actcols} rows={acts} rowKey={(r) => r.id} toolbar={<div className="row">
             {sel(af.account, (v) => setAf({ ...af, account: v }), [['', 'គ្រប់ហាង'], ...d.accounts.map((a: any) => [String(a.id), a.name] as [string, string])])}{sel(af.days, (v) => setAf({ ...af, days: v }), DAYS)}</div>} />}
         </div>

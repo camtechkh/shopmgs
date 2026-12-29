@@ -20,7 +20,7 @@ export function bg(fn: () => Promise<any>) {
   try { after(run); } catch { run(); }
 }
 
-export function logLogin(m: Meta, e: { user_id?: number | null; account_id?: number | null; username?: string; event: 'login' | 'fail' | 'logout' | 'register'; reason?: string }) {
+export function logLogin(m: Meta, e: { user_id?: number | null; account_id?: number | null; username?: string; event: 'login' | 'fail' | 'logout' | 'register' | 'twofa'; reason?: string }) {
   bg(async () => {
     await q(
       `insert into login_log(user_id,account_id,username,event,reason,ip,geo,browser,os,device,ua) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,

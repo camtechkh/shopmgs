@@ -5,7 +5,9 @@ import { bad, route, str, num, scope, oneBranch, W, HttpError, getSettings, getR
 route('GET', 'products', 'viewer', async (c) => {
   const br = scope(c, c.qs('branch'));
   const rows = await q<any>(
-    `select p.*, coalesce((select sum(qty) from stock_moves m where m.product_id=p.id and m.branch_id=any($2)),0) as stock
+    `select p.id,p.account_id,p.code,p.name,p.name_en,p.cat,p.sub,p.size,p.unit,p.pack,p.packqty,p.cost,p.price,p.wprice,p.minstock,p.expiry,p.kind,p.cur,p.active,p.created_at,
+       case when p.img<>'' then '/api/products/'||p.id||'/img?v='||length(p.img) else '' end as img,
+       coalesce((select sum(qty) from stock_moves m where m.product_id=p.id and m.branch_id=any($2)),0) as stock
      from products p where p.account_id=$1 order by p.cat, p.name`, [c.aid, br]);
   return rows.map((r) => (c.role === 'seller' || c.role === 'viewer' ? { ...r } : r));
 });
@@ -14,8 +16,8 @@ function prodFields(b: any) {
   const cur = b.cur === 'KHR' ? 'KHR' : 'USD';
   const code = str(b.code, 40), name = str(b.name, 200);
   if (!code || !name) throw bad('សូមបញ្ចូលកូដ និងឈ្មោះទំនិញ');
-  const img = String(b.img || '');
-  if (img.length > 300000) throw bad('រូបភាពធំពេក');
+  const img = String(b.img || '').startsWith('/api/products/') ? null : String(b.img || ''); // null = keep existing
+  if (img && img.length > 300000) throw bad('រូបភាពធំពេក');
   return [code, name, str(b.name_en, 200), str(b.cat, 60), str(b.sub, 60), str(b.size, 40), str(b.unit, 30), str(b.pack, 30),
     Math.max(1, num(b.packqty, 1)), Math.max(0, num(b.cost)), Math.max(0, num(b.price)), Math.max(0, num(b.wprice)), Math.max(0, num(b.minstock)),
     isDate(b.expiry) ? b.expiry : null, kind, cur, img];
@@ -24,14 +26,14 @@ route('POST', 'products', 'manager', async (c) => {
   const f = prodFields(c.body);
   const r = await q1<any>(
     `insert into products(account_id,code,name,name_en,cat,sub,size,unit,pack,packqty,cost,price,wprice,minstock,expiry,kind,cur,img)
-     values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) returning *`, [c.aid, ...f]);
+     values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,coalesce($18,'')) returning id,code,name`, [c.aid, ...f]);
   return r;
 });
 route('PUT', 'products/:id', 'manager', async (c) => {
   const f = prodFields(c.body);
   const r = await q1<any>(
-    `update products set code=$3,name=$4,name_en=$5,cat=$6,sub=$7,size=$8,unit=$9,pack=$10,packqty=$11,cost=$12,price=$13,wprice=$14,minstock=$15,expiry=$16,kind=$17,cur=$18,img=$19,active=$20
-     where id=$1 and account_id=$2 returning *`, [c.params.id, c.aid, ...f, c.body.active !== false]);
+    `update products set code=$3,name=$4,name_en=$5,cat=$6,sub=$7,size=$8,unit=$9,pack=$10,packqty=$11,cost=$12,price=$13,wprice=$14,minstock=$15,expiry=$16,kind=$17,cur=$18,img=coalesce($19,img),active=$20
+     where id=$1 and account_id=$2 returning id,code,name`, [c.params.id, c.aid, ...f, c.body.active !== false]);
   if (!r) throw new HttpError(404, 'រកមិនឃើញទំនិញ');
   return r;
 });
@@ -52,12 +54,19 @@ route('POST', 'products/import', 'manager', async (c) => {
       let f;
       try { f = prodFields(b); } catch { continue; }
       await cq(cl, `insert into products(account_id,code,name,name_en,cat,sub,size,unit,pack,packqty,cost,price,wprice,minstock,expiry,kind,cur,img)
-        values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+        values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,coalesce($18,''))
         on conflict(account_id,code) do update set name=excluded.name,cat=excluded.cat,unit=excluded.unit,cost=excluded.cost,price=excluded.price,wprice=excluded.wprice`, [c.aid, ...f]);
       n++;
     }
   });
   return { imported: n };
+});
+
+route('GET', 'products/:id/img', 'viewer', async (c) => {
+  const r = await q1<any>(`select img from products where id=$1 and account_id=$2`, [c.params.id, c.aid]);
+  const m = /^data:([^;]+);base64,(.*)$/s.exec(r?.img || '');
+  if (!m) throw new HttpError(404, 'no image');
+  return new Response(Buffer.from(m[2], 'base64'), { headers: { 'content-type': m[1], 'cache-control': 'private, max-age=31536000, immutable' } });
 });
 
 /* ---------- parties (customers / suppliers) ---------- */

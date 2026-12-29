@@ -111,3 +111,20 @@ export function applyTheme(s: Record<string, string>) {
   st.setProperty('--fb', t.fb); st.setProperty('--fh', t.fh); st.setProperty('--fs', t.fs + 'px');
   try { localStorage.setItem('theme', JSON.stringify(t)); } catch {}
 }
+
+// per-device display preferences (brightness / hidden menu / compact), stored in localStorage
+export type Prefs = { bright: number; hideMenu: boolean; compact: boolean };
+export function getPrefs(): Prefs {
+  try { return { bright: 100, hideMenu: false, compact: false, ...JSON.parse(localStorage.getItem('prefs') || '{}') }; } catch { return { bright: 100, hideMenu: false, compact: false }; }
+}
+export function applyPrefs(p: Prefs = getPrefs()) {
+  if (typeof document === 'undefined') return;
+  const r = document.documentElement;
+  r.style.filter = p.bright === 100 ? '' : `brightness(${p.bright / 100})`;
+  r.classList.toggle('nomenu', !!p.hideMenu);
+  r.classList.toggle('compact', !!p.compact);
+}
+export function setPrefs(patch: Partial<Prefs>) { const n = { ...getPrefs(), ...patch }; try { localStorage.setItem('prefs', JSON.stringify(n)); } catch {} applyPrefs(n); return n; }
+export async function toggleFullscreen() {
+  try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); } catch {}
+}

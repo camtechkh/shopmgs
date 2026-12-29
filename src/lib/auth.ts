@@ -20,3 +20,11 @@ export async function readSession(token?: string | null): Promise<number | null>
     return null;
   }
 }
+
+export async function signTicket(uid: number): Promise<string> {
+  return new SignJWT({ uid, t: '2fa' }).setProtectedHeader({ alg: 'HS256' }).setIssuedAt().setExpirationTime('10m').sign(secret());
+}
+export async function readTicket(token?: string | null): Promise<number | null> {
+  if (!token) return null;
+  try { const { payload } = await jwtVerify(token, secret()); return payload.t === '2fa' && typeof payload.uid === 'number' ? payload.uid : null; } catch { return null; }
+}

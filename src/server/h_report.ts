@@ -1,6 +1,7 @@
 import { q, q1, tx, cq } from '@/lib/db';
 import { bad, route, str, num, scope, W, HttpError, getSettings, getRate, isDate, today, Ctx, RANK, mutVer } from './core';
 import { OUT_JOIN, OUT_EXPR } from './h_trade';
+import { services } from './notify';
 
 function range(c: Ctx) {
   const t = today();
@@ -154,17 +155,16 @@ route('POST', 'closing/reopen', 'owner', async (c) => {
 });
 
 /* ---------- backup / reset ---------- */
-route('GET', 'backup', 'owner', async (c) => {
-  const T = (t: string, extra = '') => q(`select * from ${t} where account_id=$1 ${extra}`, [c.aid]);
-  const data: any = {
-    exported_at: new Date().toISOString(),
-    settings: await T('settings'), lists: await T('lists'), branches: await T('branches'), parties: await T('parties'), products: await T('products'),
-    invoices: await T('invoices'), payments: await T('payments'), cash_entries: await T('cash_entries'), stock_moves: await T('stock_moves'),
-    invoice_lines: await q(`select l.* from invoice_lines l join invoices i on i.id=l.invoice_id where i.account_id=$1`, [c.aid]),
-    users: await q(`select id,name,username,phone,role,status from users where account_id=$1`, [c.aid]),
-  };
-  return data;
-});
+export async function buildBackup(aid: number) {
+  const T = (t: string) => q(`select * from ${t} where account_id=$1`, [aid]);
+  const [settings, lists, branches, parties, products, invoices, payments, cash_entries, stock_moves, invoice_lines, users] = await Promise.all([
+    T('settings'), T('lists'), T('branches'), T('parties'), T('products'), T('invoices'), T('payments'), T('cash_entries'), T('stock_moves'),
+    q(`select l.* from invoice_lines l join invoices i on i.id=l.invoice_id where i.account_id=$1`, [aid]),
+    q(`select id,name,username,phone,role,status from users where account_id=$1`, [aid]),
+  ]);
+  return { exported_at: new Date().toISOString(), settings, lists, branches, parties, products, invoices, payments, cash_entries, stock_moves, invoice_lines, users };
+}
+route('GET', 'backup', 'owner', async (c) => buildBackup(c.aid));
 route('POST', 'danger/reset', 'owner', async (c) => {
   if (c.body.confirm !== 'DELETE') throw bad('សូមវាយ DELETE ដើម្បីបញ្ជាក់');
   await tx(async (cl) => {
@@ -226,13 +226,13 @@ route('GET', 'admin/overview', 'super', async (c) => {
     q(`select u.id,u.name,u.username,u.role,a.name as shop,u.last_seen,u.last_ip,u.last_geo,u.last_browser,u.last_os,u.last_device
        from users u left join accounts a on a.id=u.account_id where u.role<>'super' and u.last_seen > now() - interval '5 minutes' order by u.last_seen desc limit 30`),
   ]);
-  const d = { tot, roles, accounts, series, recent, online };
+  const d = { tot, roles, accounts, series, recent, online, services: services() };
   OV = { v: mutVer(), t: Date.now(), d };
   return d;
 });
 route('GET', 'admin/users', 'super', async () =>
   q(`select u.id,u.name,u.username,u.phone,u.role,u.status,u.last_login,u.login_count,u.created_at,a.name as account, u.account_id,
-       u.last_seen,u.last_ip,u.last_geo,u.last_browser,u.last_os,u.last_device,
+       u.last_seen,u.last_ip,u.last_geo,u.last_browser,u.last_os,u.last_device,u.twofa,u.email,u.email_verified,
        (u.last_seen > now() - interval '5 minutes') as online,
        (select string_agg(b.name, ', ') from user_branches ub join branches b on b.id=ub.branch_id where ub.user_id=u.id) as branches
      from users u left join accounts a on a.id=u.account_id where u.role<>'super' order by u.last_seen desc nulls last, u.last_login desc nulls last limit 2000`));

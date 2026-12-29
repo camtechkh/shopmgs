@@ -18,11 +18,11 @@ export const viewport: Viewport = { width: 'device-width', initialScale: 1, them
 
 // apply cached theme before paint (avoids flash)
 const boot = `try{var t=JSON.parse(localStorage.getItem('theme')||'null');if(t){var s=document.documentElement.style;
-s.setProperty('--pri',t.c);s.setProperty('--pri-d',t.d);s.setProperty('--pri-l',t.l);s.setProperty('--fb',t.fb);s.setProperty('--fh',t.fh);s.setProperty('--fs',t.fs+'px')}}catch(e){}`;
+s.setProperty('--pri',t.c);s.setProperty('--pri-d',t.d);s.setProperty('--pri-l',t.l);s.setProperty('--fb',t.fb);s.setProperty('--fh',t.fh);s.setProperty('--fs',t.fs+'px')}var p=JSON.parse(localStorage.getItem('prefs')||'null');if(p){var r=document.documentElement;if(p.bright&&p.bright!==100)r.style.filter='brightness('+p.bright/100+')';if(p.hideMenu)r.classList.add('nomenu');if(p.compact)r.classList.add('compact')}}catch(e){}`;
 
 export default function Root({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="km">
+    <html lang="km" suppressHydrationWarning>
       <head><script dangerouslySetInnerHTML={{ __html: boot }} /></head>
       <body>{children}</body>
     </html>

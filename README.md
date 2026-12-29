@@ -69,3 +69,23 @@ Deploy រួច បើក **`https://SITE/api/setup?key=SETUP_KEY`** ម្ត�
 
 ## ល្បឿន
 ដាក់ Vercel Function Region ឲ្យជិត Neon (Project Settings → Functions → Function Region; ឧ. Singapore sin1 បើ Neon នៅ Singapore)។ នេះជាកត្តាធំបំផុតដែលធ្វើឲ្យលឿន។
+
+## មុខងារថ្មី (POS / ប្រភេទអាជីវកម្ម / 2FA / Backup)
+- **ប្រភេទអាជីវកម្ម** (១៦ ប្រភេទក្នុងកម្ពុជា): ជ្រើសពេលចុះឈ្មោះ ឬក្នុង ការកំណត់ → ព័ត៌មានហាង ប្រព័ន្ធប្តូរក្រុមទំនិញ ខ្នាត ឯកតាធំ ចំណូល/ចំណាយ វិធីបង់ប្រាក់ និងម៉ូតវិក្កយបត្រអូតូ។
+- **POS**: ស្វែងរក/ស្កែនកូដ+Enter, ប៊ូតុងប្រាក់រហ័ស ($/៛), លុយអាប់ (ទាំង $ និង ៛), បើកវិក្កយបត្រភ្លាមៗ (ជម្រើសបោះពុម្ពអូតូ)។ វិក្កយបត្រ ៥ ម៉ូត: A4, A5, 80mm, 58mm, ផ្សារទំនើប។
+- **ការបង្ហាញ** (ក្នុងឧបករណ៍នីមួយៗ): ពន្លឺ, លាក់ម៉ឺនុយ, បង្រួម, ពេញអេក្រង់ — ទំព័រ "គណនី & សុវត្ថិភាព"។
+- **2FA**: ផ្ទៀងផ្ទាត់អ៊ីមែល/Telegram/SMS រួចបើក 2FA → ចូលពីឧបករណ៍ថ្មីត្រូវបញ្ចូលកូដ ៦ ខ្ទង់ (អាច "ជឿទុកចិត្តឧបករណ៍")។
+- **Backup ទៅ Gmail អូតូ**: ការកំណត់ → ទិន្នន័យ & Backup (រាល់ថ្ងៃ/សប្តាហ៍) + ប៊ូតុងផ្ញើភ្លាមៗ។
+- **ម្ចាស់ហាង** មើលបុគ្គលិក online + សកម្មភាព + ប្រវត្តិចូល (IP/Device/Browser): សាខា & បុគ្គលិក → ផ្ទាំង "កំពុងប្រើ" និង "សកម្មភាព"។
+
+### Environment variables បន្ថែម (ជម្រើស — សម្រាប់ Email/2FA/Backup)
+| Variable | តម្លៃ |
+|---|---|
+| `SMTP_HOST` | `smtp.gmail.com` |
+| `SMTP_PORT` | `465` |
+| `SMTP_USER` | Gmail របស់ប្រព័ន្ធ (ឧ. `camtech.system@gmail.com`) |
+| `SMTP_PASS` | **App Password** ១៦ តួរបស់ Gmail (Google Account → Security → 2-Step → App passwords) |
+| `SMTP_FROM` | ឧ. `Camtech Shop <camtech.system@gmail.com>` |
+| `CRON_SECRET` | ខ្សែអក្សរចៃដន្យ — ដើម្បីឲ្យ Vercel Cron ផ្ញើ Backup អូតូ (vercel.json រួចហើយ ម៉ោង ០២:០០ ភ្នំពេញ) |
+| `TELEGRAM_BOT_TOKEN` | (ឥតគិតថ្លៃ) token ពី @BotFather សម្រាប់ផ្ញើកូដ 2FA តាម Telegram |
+| `TWILIO_SID` `TWILIO_TOKEN` `TWILIO_FROM` | (គិតថ្លៃ) សម្រាប់ SMS |

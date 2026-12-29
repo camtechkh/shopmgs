@@ -4,9 +4,10 @@ import { api, fdate, khr, n0, n2, nq, STATUS_KH, todayStr, usd } from '@/lib/cli
 import { elementToImage, printElement } from '@/lib/export';
 import { useApp } from './AppProvider';
 import { Field, Modal, Tag, confirmKh, useAction } from './ui';
+import { InvoiceDoc, PAPER } from './InvoiceDoc';
+import { TEMPLATES } from '@/lib/bizTypes';
 
 const money = (v: number, cur: string) => (cur === 'KHR' ? n0(v) + '៛' : '$' + n2(v));
-const TPL: Record<string, string> = { a4: 'A4', a5: 'A5', p80: 'បង្កាន់ដៃ 80mm' };
 
 export function PaymentModal({ inv, onClose, onDone }: { inv: any; onClose: () => void; onDone: () => void }) {
   const { rate, settings } = useApp();
@@ -32,7 +33,7 @@ export function PaymentModal({ inv, onClose, onDone }: { inv: any; onClose: () =
   );
 }
 
-export function InvoiceView({ id, onClose, onChanged }: { id: number; onClose: () => void; onChanged?: () => void }) {
+export function InvoiceView({ id, onClose, onChanged, autoPrint }: { id: number; onClose: () => void; onChanged?: () => void; autoPrint?: boolean }) {
   const { settings, rate, isMgr, canWrite, user, reload } = useApp();
   const { busy, run } = useAction();
   const [inv, setInv] = useState<any>(null);
@@ -41,10 +42,14 @@ export function InvoiceView({ id, onClose, onChanged }: { id: number; onClose: (
   const ref = useRef<HTMLDivElement>(null);
   const load = useCallback(async () => { setInv(await api('invoices/' + id)); }, [id]);
   useEffect(() => { load().catch(() => onClose()); }, [load, onClose]);
+  const printed = useRef(false);
+  useEffect(() => { // POS: open the print dialog right after a sale (setting "auto_print")
+    if (autoPrint && inv && !printed.current && ref.current) { printed.current = true; setTimeout(() => ref.current && printElement(ref.current, inv.inv_no, PAPER[tpl] || 'A4'), 400); }
+  }, [autoPrint, inv, tpl]);
   if (!inv) return <Modal title="វិក្កយបត្រ" onClose={onClose}><div className="empty">កំពុងផ្ទុក...</div></Modal>;
   const changed = () => { onChanged?.(); reload(); load().catch(() => {}); };
   const isSale = inv.type === 'sale';
-  const paper = tpl === 'a5' ? 'A5' : tpl === 'p80' ? '80mm 297mm' : 'A4';
+  const paper = PAPER[tpl] || 'A4';
   const act = (p: string, msg: string, body: any = {}) => run(async () => { await api(p, { method: 'POST', body }); changed(); }, msg);
   const del = async () => { if (!confirmKh('លុបវិក្កយបត្រនេះ? ស្ដុក និងការបង់ប្រាក់ពាក់ព័ន្ធនឹងត្រូវលុបតាម')) return; if (await run(() => api('invoices/' + inv.id, { method: 'DELETE' }), 'បានលុប')) { onChanged?.(); reload(); onClose(); } };
   const paid = Number(inv.paid_eq) + inv.payments.filter((p: any) => p.status === 'approved').reduce((a: number, p: any) => a + Number(p.eq), 0);
@@ -52,7 +57,7 @@ export function InvoiceView({ id, onClose, onChanged }: { id: number; onClose: (
   return (
     <Modal size="lg" title={<>{isSale ? 'វិក្កយបត្រលក់' : 'វិក្កយបត្រទិញ'} {inv.inv_no} <Tag s={inv.status}>{STATUS_KH[inv.status]}</Tag></>} onClose={onClose}
       foot={<>
-        <select style={{ width: 'auto' }} value={tpl} onChange={(e) => setTpl(e.target.value)}>{Object.entries(TPL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+        <select style={{ width: 'auto' }} value={tpl} onChange={(e) => setTpl(e.target.value)}>{TEMPLATES.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
         <button className="btn" onClick={() => ref.current && printElement(ref.current, inv.inv_no, paper)}>🖨 បោះពុម្ព / PDF</button>
         <button className="btn" onClick={() => ref.current && elementToImage(ref.current, inv.inv_no)}>🖼 រូបភាព</button>
         {inv.status === 'pending' && isMgr && <>
@@ -64,33 +69,7 @@ export function InvoiceView({ id, onClose, onChanged }: { id: number; onClose: (
       {inv.status === 'rejected' && <div className="tag err" style={{ marginBottom: 8 }}>បដិសេធ: {inv.reject_reason || '-'}</div>}
       {inv.status === 'pending' && <div className="tag warn" style={{ marginBottom: 8 }}>កំពុងរង់ចាំអនុម័ត — ស្ដុកមិនទាន់កាត់ ហើយប្រាក់មិនទាន់កត់ត្រា</div>}
       <div style={{ overflow: 'auto', background: '#f3f3f3', padding: 8, borderRadius: 8 }}>
-        <div ref={ref} className={'inv ' + tpl} style={{ margin: '0 auto' }}>
-          <div style={{ textAlign: 'center' }}>
-            {settings.shop_logo && <img src={settings.shop_logo} alt="" style={{ height: 50, objectFit: 'contain' }} />}
-            <h2>{settings.shop_name}</h2>
-            <div>{inv.branch}{inv.branch_addr ? ' · ' + inv.branch_addr : settings.shop_addr ? ' · ' + settings.shop_addr : ''}</div>
-            <div>{inv.branch_phone || settings.shop_phone}</div>
-            <h2 style={{ marginTop: 6 }}>{isSale ? 'វិក្កយបត្រលក់' : 'វិក្កយបត្រទិញចូល'}</h2>
-          </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 4 }}>
-            <div>លេខ: <b>{inv.inv_no}</b><br />កាលបរិច្ឆេទ: {fdate(inv.date)}<br />{isSale ? 'អ្នកលក់' : 'អ្នកកត់ត្រា'}: {inv.seller_name}</div>
-            <div>{isSale ? 'អតិថិជន' : 'អ្នកផ្គត់ផ្គង់'}: <b>{inv.party || '-'}</b><br />{inv.phone && <>ទូរស័ព្ទ: {inv.phone}<br /></>}{inv.addr}</div>
-          </div>
-          <table>
-            <thead><tr><th>#</th><th>បរិយាយ</th><th>ឯកតា</th><th className="r">ចំនួន</th><th className="r">តម្លៃ</th>{inv.lines.some((l: any) => l.disc > 0) && <th className="r">បញ្ចុះ%</th>}<th className="r">សរុប</th></tr></thead>
-            <tbody>{inv.lines.map((l: any, i: number) => (
-              <tr key={l.id}><td>{i + 1}</td><td>{l.name}{l.free ? ' (ឥតគិតថ្លៃ)' : ''}</td><td>{l.unit}</td><td className="r">{nq(l.qty)}</td><td className="r">{money(l.oprice, l.cur)}</td>
-                {inv.lines.some((x: any) => x.disc > 0) && <td className="r">{l.disc || ''}</td>}<td className="r">{money(l.oamount, l.cur)}</td></tr>))}</tbody>
-          </table>
-          <div style={{ marginLeft: 'auto', maxWidth: 320 }}>
-            <div className="sum"><span>សរុប</span><b>{usd(inv.total)} ({khr(inv.total, inv.rate)})</b></div>
-            <div className="sum"><span>បានបង់</span><span>{usd(paid)}</span></div>
-            <div className="sum"><span>នៅជំពាក់</span><b>{usd(Math.max(0, inv.total - paid))}</b></div>
-            {inv.due_date && inv.total - paid > 0.005 && <div className="sum"><span>កំណត់ទារ/បង់</span><span>{fdate(inv.due_date)}</span></div>}
-          </div>
-          {inv.note && <div>ចំណាំ: {inv.note}</div>}
-          <div style={{ textAlign: 'center', marginTop: 10 }}>{settings.inv_footer}</div>
-        </div>
+        <InvoiceDoc innerRef={ref} inv={inv} settings={settings} tpl={tpl} paid={paid} />
       </div>
       {inv.payments.length > 0 && (
         <div style={{ marginTop: 12 }}><h3>ប្រវត្តិការបង់ប្រាក់</h3>

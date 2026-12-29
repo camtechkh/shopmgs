@@ -71,7 +71,15 @@ export async function loadUser(uid: number) {
 
 let ensured: Promise<void> | null = null;
 export function ensureSchema() {
-  return (ensured ||= q(MIGRATIONS.join(';\n')).then(() => undefined).catch((e) => { ensured = null; throw e; }));
+  // one cheap query on a warm DB; the big migration batch only runs when the version marker is missing/old
+  return (ensured ||= (async () => {
+    const ver = String(MIGRATIONS.length);
+    const cur = await q1<any>(`select to_regclass('public.meta') is not null as ok`).then(async (r) => (r?.ok ? q1<any>(`select v from meta where k='schema'`) : null));
+    if (cur?.v === ver) return;
+    await q(MIGRATIONS.join(';\n'));
+    await q(`create table if not exists meta(k text primary key, v text not null)`);
+    await q(`insert into meta(k,v) values('schema',$1) on conflict(k) do update set v=excluded.v`, [ver]);
+  })().catch((e) => { ensured = null; throw e; }));
 }
 const RESERVED = ['admin', 'api', 'login', 'register', 's', 'www', 'app', 'demo-admin'];
 export function cleanSlug(v: any): string {
@@ -134,6 +142,7 @@ export async function dispatch(req: Request, parts: string[]) {
       }
     }
     const data = await found.r.h(ctx);
+    if (data instanceof Response) return data;
     if (method !== 'GET') {
       UCACHE.clear(); VER++;
       const key = method + ' ' + found.r.p;

@@ -78,11 +78,11 @@ route('POST', 'invoices', 'seller', async (c) => {
     const needApproval = type === 'sale' && c.role === 'seller' && s.approve_seller !== '0';
     const no = await nextNo(cl, c.aid, type);
     const [inv] = await cq(cl,
-      `insert into invoices(account_id,branch_id,inv_no,type,date,party,phone,addr,seller_id,seller_name,pay_method,ptype,total,paid_usd,paid_khr,paid_eq,rate,due_date,note,status,created_by)
-       values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) returning *`,
+      `insert into invoices(account_id,branch_id,inv_no,type,date,party,phone,addr,seller_id,seller_name,pay_method,ptype,total,paid_usd,paid_khr,paid_eq,rate,due_date,note,status,created_by,recv_usd,recv_khr)
+       values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23) returning *`,
       [c.aid, branch, no, type, date, str(b.party, 150), str(b.phone, 30), str(b.addr, 200), seller?.id ?? c.uid, seller?.name ?? c.user.name, str(b.pay_method, 40),
        b.ptype === 'wholesale' ? 'wholesale' : 'retail', total, paidUsd, paidKhr, paidEq, rate, owing ? due : null, str(b.note, 300),
-       needApproval ? 'pending' : 'approved', c.uid]);
+       needApproval ? 'pending' : 'approved', c.uid, Math.max(0, num(b.recv_usd)), Math.max(0, num(b.recv_khr))]);
     for (const l of built)
       await cq(cl, `insert into invoice_lines(invoice_id,product_id,code,name,name_en,unit,qty,baseqty,price,disc,free,amount,cost,cur,oprice,oamount)
         values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,

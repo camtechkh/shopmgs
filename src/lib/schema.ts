@@ -236,4 +236,21 @@ export const MIGRATIONS: string[] = [
   `create index if not exists users_seen on users(last_seen)`,
   `create index if not exists users_login on users(last_login)`,
   `create index if not exists accounts_created on accounts(created_at)`,
+  `alter table invoices add column if not exists recv_usd numeric not null default 0`,
+  `alter table invoices add column if not exists recv_khr numeric not null default 0`,
+  `alter table users add column if not exists email text not null default ''`,
+  `alter table users add column if not exists email_verified boolean not null default false`,
+  `alter table users add column if not exists tg_chat text not null default ''`,
+  `alter table users add column if not exists tg_verified boolean not null default false`,
+  `alter table users add column if not exists phone_verified boolean not null default false`,
+  `alter table users add column if not exists twofa boolean not null default false`,
+  `create table if not exists otp(
+    id bigserial primary key, user_id int not null, purpose text not null, target text not null default '',
+    code_hash text not null, attempts int not null default 0, expires_at timestamptz not null, used boolean not null default false,
+    created_at timestamptz not null default now())`,
+  `create index if not exists otp_user on otp(user_id, purpose, id desc)`,
+  `create table if not exists trusted_devices(
+    id bigserial primary key, user_id int not null, token_hash text not null, label text not null default '', ip text not null default '',
+    created_at timestamptz not null default now(), last_used timestamptz not null default now())`,
+  `create index if not exists trusted_user on trusted_devices(user_id, token_hash)`,
 ];

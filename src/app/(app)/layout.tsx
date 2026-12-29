@@ -1,9 +1,9 @@
 'use client';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AppProvider, useApp } from '@/components/AppProvider';
-import { api, ROLE_KH } from '@/lib/client';
+import { api, applyPrefs, getPrefs, ROLE_KH, setPrefs, toggleFullscreen } from '@/lib/client';
 
 type Item = { href: string; label: string; ic: string; min?: 'seller' | 'manager' | 'owner'; badge?: boolean };
 const NAV: { g: string; items: Item[] }[] = [
@@ -30,6 +30,7 @@ const NAV: { g: string; items: Item[] }[] = [
   { g: 'គ្រប់គ្រង', items: [
     { href: '/team', label: 'សាខា & បុគ្គលិក', ic: '🏢', min: 'manager' },
     { href: '/settings', label: 'ការកំណត់', ic: '⚙️', min: 'owner' },
+    { href: '/account', label: 'គណនី & សុវត្ថិភាព', ic: '🔐' },
   ] },
 ];
 const RK: Record<string, number> = { viewer: 1, seller: 2, manager: 3, owner: 4 };
@@ -38,6 +39,8 @@ function Shell({ children }: { children: React.ReactNode }) {
   const a = useApp();
   const path = usePathname();
   const [open, setOpen] = useState(false);
+  const [hide, setHide] = useState(false);
+  useEffect(() => { applyPrefs(); setHide(getPrefs().hideMenu); }, []);
   const cur = NAV.flatMap((g) => g.items).find((i) => path.startsWith(i.href));
   const logout = async () => { await api('auth/logout', { body: {} }); location.href = a.account.slug ? '/s/' + a.account.slug : '/login'; };
   return (
@@ -69,8 +72,10 @@ function Shell({ children }: { children: React.ReactNode }) {
       <div className="main">
         <div className="top no-print">
           <button className="btn sm menu-btn" onClick={() => setOpen(true)}>☰</button>
+          <button className="btn sm hide-btn" title="លាក់/បង្ហាញម៉ឺនុយ" onClick={() => setHide(setPrefs({ hideMenu: !getPrefs().hideMenu }).hideMenu)}>{hide ? '☰ ម៉ឺនុយ' : '⇤'}</button>
           <h1>{cur?.label || 'ប្រព័ន្ធគ្រប់គ្រងហាង'}</h1>
           <span className="sp" />
+          <button className="btn sm" title="ពេញអេក្រង់" onClick={toggleFullscreen}>⛶</button>
           {a.branches.length > 1 && (
             <select style={{ width: 'auto' }} value={a.branch} onChange={(e) => a.setBranch(e.target.value)}>
               <option value="all">🏢 គ្រប់សាខា</option>

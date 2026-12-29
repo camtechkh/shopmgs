@@ -1,6 +1,9 @@
 import bcrypt from 'bcryptjs';
 import { cookies } from 'next/headers';
-import { COOKIE, signSession } from '@/lib/auth';
+import { COOKIE, signSession, signTicket, readTicket } from '@/lib/auth';
+import { BIZ_TYPES, bizOf } from '@/lib/bizTypes';
+import { channelsOf, checkOtp, deliver, isTrusted, newOtp, trustDevice } from './security';
+import { services } from './notify';
 import { q, q1, tx, cq } from '@/lib/db';
 import { logActivity, logLogin } from './audit';
 import { readSession } from '@/lib/auth';
@@ -20,13 +23,14 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   inv_footer: 'សូមអរគុណ! សូមអញ្ជើញមកម្តងទៀត', default_due_days: '7',
 };
 
-export async function seedAccount(c: any, aid: number, shopName: string) {
+export async function seedAccount(c: any, aid: number, shopName: string, bizKey = 'general') {
+  const biz = bizOf(bizKey);
   await cq(c, `insert into branches(account_id,code,name,is_main) values($1,'B01','សាខាកណ្ដាល',true)`, [aid]);
   const sv: any[] = [aid]; const sp: string[] = [];
-  for (const [k, v] of Object.entries({ ...DEFAULT_SETTINGS, shop_name: shopName })) { sv.push(k, v); sp.push(`($1,$${sv.length - 1},$${sv.length})`); }
+  for (const [k, v] of Object.entries({ ...DEFAULT_SETTINGS, tpl: biz.tpl, biz_type: biz.key, shop_name: shopName })) { sv.push(k, v); sp.push(`($1,$${sv.length - 1},$${sv.length})`); }
   await cq(c, `insert into settings(account_id,key,value) values ${sp.join(',')}`, sv);
   const lv: any[] = [aid]; const lp: string[] = [];
-  for (const [t, vals] of Object.entries(DEFAULT_LISTS)) vals.forEach((v, i) => { lv.push(t, v, i); lp.push(`($1,$${lv.length - 2},$${lv.length - 1},$${lv.length})`); });
+  for (const [t, vals] of Object.entries(biz.lists as Record<string, string[]>)) vals.forEach((v, i) => { lv.push(t, v, i); lp.push(`($1,$${lv.length - 2},$${lv.length - 1},$${lv.length})`); });
   await cq(c, `insert into lists(account_id,type,value,sort) values ${lp.join(',')}`, lv);
 }
 
@@ -66,11 +70,45 @@ route('POST', 'auth/login', 'public', async (c) => {
     const a = await q1<any>(`select status from accounts where id=$1`, [u.account_id]);
     if (a?.status !== 'active') throw fail('ហាងត្រូវបានផ្អាក', new HttpError(403, 'ហាងនេះត្រូវបានផ្អាក សូមទាក់ទងអ្នកគ្រប់គ្រងប្រព័ន្ធ'));
   }
+  const chs = channelsOf(u);
+  if (u.twofa && u.role !== 'super' && chs.length && !(await isTrusted(u.id))) {
+    const code = await newOtp(u.id, 'login');
+    const sent = await Promise.all(chs.map((x) => deliver(x.ch, x.target, `កូដចូលប្រើ ${u.name}: ${code} (មានសុពលភាព ១០ នាទី)។ កុំចែករំលែកកូដនេះ។`, 'កូដចូលប្រើប្រព័ន្ធ')));
+    if (!sent.some(Boolean)) throw new HttpError(503, 'មិនអាចផ្ញើកូដផ្ទៀងផ្ទាត់បានទេ សូមទាក់ទងអ្នកគ្រប់គ្រង');
+    logLogin(c.meta, { user_id: u.id, account_id: u.account_id, username: u.username, event: 'twofa', reason: 'device ថ្មី — ស្នើកូដ 2FA' });
+    return { need2fa: true, ticket: await signTicket(u.id), channels: chs.filter((_, i) => sent[i]).map((x) => x.label) };
+  }
+  return finishLogin(c, u);
+});
+
+async function finishLogin(c: any, u: any) {
   const m = c.meta;
   await q(`update users set last_login=now(), login_count=login_count+1, last_seen=now(), last_ip=$2, last_geo=$3, last_browser=$4, last_os=$5, last_device=$6 where id=$1`, [u.id, m.ip, m.geo, m.browser, m.os, m.device]);
   logLogin(m, { user_id: u.id, account_id: u.account_id, username: u.username, event: 'login' });
   await setCookie(u.id);
   return { ok: true, role: u.role };
+}
+
+route('POST', 'auth/verify-2fa', 'public', async (c) => {
+  const uid = await readTicket(String(c.body.ticket || ''));
+  if (!uid) throw new HttpError(401, 'សម័យផ្ទៀងផ្ទាត់ផុតកំណត់ សូមចូលម្តងទៀត');
+  const u = await q1<any>(`select * from users where id=$1 and status='active'`, [uid]);
+  if (!u) throw new HttpError(401, 'រកមិនឃើញគណនី');
+  const r = await checkOtp(uid, 'login', String(c.body.code || ''));
+  if (!r.ok) { logLogin(c.meta, { user_id: uid, account_id: u.account_id, username: u.username, event: 'fail', reason: '2FA: ' + r.err }); throw bad(r.err || 'កូដមិនត្រឹមត្រូវ'); }
+  if (c.body.trust) await trustDevice(uid, `${c.meta.browser} · ${c.meta.os} · ${c.meta.device}`, c.meta.ip);
+  return finishLogin(c, u);
+});
+route('POST', 'auth/resend-2fa', 'public', async (c) => {
+  const uid = await readTicket(String(c.body.ticket || ''));
+  if (!uid) throw new HttpError(401, 'សម័យផ្ទៀងផ្ទាត់ផុតកំណត់ សូមចូលម្តងទៀត');
+  const u = await q1<any>(`select * from users where id=$1 and status='active'`, [uid]);
+  const last = await q1<any>(`select created_at from otp where user_id=$1 and purpose='login' order by id desc limit 1`, [uid]);
+  if (last && Date.now() - new Date(last.created_at).getTime() < 30000) throw bad('សូមរង់ចាំ ៣០ វិនាទី មុនស្នើកូដថ្មី');
+  const code = await newOtp(uid, 'login');
+  const sent = await Promise.all(channelsOf(u).map((x) => deliver(x.ch, x.target, `កូដចូលប្រើ: ${code} (មានសុពលភាព ១០ នាទី)`, 'កូដចូលប្រើប្រព័ន្ធ')));
+  if (!sent.some(Boolean)) throw new HttpError(503, 'មិនអាចផ្ញើកូដបានទេ');
+  return { ok: true };
 });
 
 route('POST', 'auth/logout', 'public', async (c) => {
@@ -97,16 +135,24 @@ route('POST', 'auth/register', 'public', async (c) => {
     const [a] = await cq(cl, `insert into accounts(name,slug) values($1,$2) returning id`, [shop, slug]);
     const [u] = await cq(cl, `insert into users(account_id,name,username,phone,password_hash,role) values($1,$2,$3,$4,$5,'owner') returning id`,
       [a.id, name, username, str(c.body.phone, 30), hash]);
-    await seedAccount(cl, a.id, shop);
+    await seedAccount(cl, a.id, shop, BIZ_TYPES.some((b) => b.key === c.body.biz) ? c.body.biz : 'general');
     return u.id as number;
   });
+  const email = str(c.body.email, 120).toLowerCase();
+  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw bad('អ៊ីមែលមិនត្រឹមត្រូវ');
   const m = c.meta;
   await q(`update users set last_login=now(), login_count=1, last_seen=now(), last_ip=$2, last_geo=$3, last_browser=$4, last_os=$5, last_device=$6 where id=$1`, [uid, m.ip, m.geo, m.browser, m.os, m.device]);
   const acc = await q1<any>(`select account_id from users where id=$1`, [uid]);
   logActivity(m, { user_id: uid, account_id: acc?.account_id, username, user_name: name, role: 'owner', shop, action: 'POST auth/register', label: 'ចុះឈ្មោះបង្កើតហាងថ្មី', detail: `slug=${slug}` });
   logLogin(m, { user_id: uid, account_id: acc?.account_id, username, event: 'register' });
+  let email_sent = false;
+  if (email) {
+    await q(`update users set email=$2 where id=$1`, [uid, email]);
+    const code = await newOtp(uid, 'verify_email', email);
+    email_sent = await deliver('email', email, `កូដផ្ទៀងផ្ទាត់អ៊ីមែលរបស់អ្នក: ${code} (មានសុពលភាព ១០ នាទី)`, 'ផ្ទៀងផ្ទាត់អ៊ីមែល');
+  }
   await setCookie(uid);
-  return { ok: true, slug };
+  return { ok: true, slug, email_sent };
 });
 
 route('POST', 'auth/password', 'viewer', async (c) => {
@@ -160,7 +206,7 @@ route('GET', 'bootstrap', 'viewer', async (c) => {
 });
 
 /* settings & lists */
-const SETTING_KEYS = ['shop_name','shop_addr','shop_phone','shop_logo','rate','tpl','inv_footer','theme_color','font_body','font_head','font_size','approve_seller','allow_negative','default_due_days','inv_note'];
+const SETTING_KEYS = ['shop_name','shop_addr','shop_phone','shop_logo','rate','tpl','inv_footer','theme_color','font_body','font_head','font_size','approve_seller','allow_negative','default_due_days','inv_note','auto_print','copies','backup_freq','backup_email','show_recv'];
 route('PUT', 'settings', 'owner', async (c) => {
   for (const k of Object.keys(c.body || {})) {
     if (!SETTING_KEYS.includes(k)) continue;
